@@ -180,6 +180,10 @@ bot's replies open somebody else's page.
 | anyone | `/send 5 to mum` | The same as writing the sentence. On Discord, the only way to. |
 | an admin | `/statement`, `/statement 2026-11`, `/statement 2026-Q4`, `/statement 2026-11-01 to 2026-11-15` | A link to download the treasury's statement for the period as CSV: each movement in and out, and the opening and closing balance in each asset. Last month if no period is given. The link lasts 15 minutes, and stops working if the admin who asked stops being one. |
 | an admin | `/limits payment 5000 daily 20000` | Ceilings on what is put to this treasury's signers. `/limits` shows them. |
+| anyone with a role | `/policy` | The treasury's approval policy: tiers, the payee list and when each payee can be paid, the rule for anyone not listed, the hold on new payees, and where it is enforced. |
+| an admin | `/policy tier 10000 signers 2`, `/policy tier 50000 role admin`, `/policy tier 10000 off` | Asks the treasury's signers to put a tier in force, or drop one. A link to a page where they sign the whole new version; nothing changes until they have, with the weight a payment takes. |
+| an admin | `/policy payee add acme G…`, `/policy payee remove acme` | The same, for the payee list. A new payee waits out the hold from when the version listing them is in force. |
+| an admin | `/policy outside refuse` (or `extra`, `allow`), `/policy hold 2d` (or `12h`, `none`) | The same, for a payment to anyone not listed, and for the wait on a new payee. |
 | an admin | `/connect` | A code that adds another server or group to this workspace. |
 | a space admin | `/connect <code>` | In the new space: joins it to the workspace the code came from. |
 | a member with two accounts | `/link_code`, then `/claim <code>` | From the account with a wallet, then the other: one member, both platforms. |

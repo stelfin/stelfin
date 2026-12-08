@@ -88,6 +88,19 @@ every line. It is read from stelfin's own books, which follow a treasury from th
 day it was linked. The link lasts 15 minutes and stops working if whoever asked
 for it stops being an admin.
 
+A treasury's signers can agree an approval policy on top of the account's own
+thresholds: above an amount, a payment needs more different signers, or a signer
+with the admin role; a payee list, with payments to anyone else refused or made
+to need one more signer; and a wait before a newly listed payee can be paid.
+`/policy` shows it. An admin asks for a change with `/policy tier 10000 signers 2`
+and the like, and nothing changes until the signers have signed the whole new
+version on the link page, with the weight a payment takes. **These rules are
+enforced by stelfin, not by the network.** stelfin checks them before it proposes
+a payment and again before it submits one; a signer who signs and submits with
+another wallet is bound only by the account's thresholds. A treasury held by the
+`dao_treasury` contract has no stelfin policy: its members' votes and its waiting
+period are its rules, and the network enforces those.
+
 ## Tech stack
 
 | Layer           | Technology                                      |

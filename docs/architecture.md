@@ -467,6 +467,58 @@ seen the bot would actually do. Fixed; listed for the same reason as the others.
   two of the five, and nothing offered to copy the envelope a signer has to
   carry to their wallet.
 
+### Approval policies
+
+A classic treasury's signers can hold themselves to more than the account's
+thresholds: tiers that ask a payment over an amount for more different signers
+or for a signer with a role, a payee list, what a payment to anyone else gets
+(allowed, one more signer, or refused), and a hold on newly listed payees.
+
+A policy is stored per treasury, in versions (`approval_policies`), and a change
+is never made by one person. An admin asks for it in chat; the server applies
+it to the version in force and writes the whole of the next version out as a
+statement, the way a connector grant is written. The treasury's signers sign a
+challenge whose memo commits to that statement's digest, on the link page,
+which hashes the text itself before it offers to sign. It is put in force only
+with the medium threshold's weight, which is what a payment takes, and only if
+it is still the next version: two requests built on one version cannot both
+land. Each payee's hold runs from when the version that first listed them came
+into force (`policy_payees`), so an unrelated change does not restart it, and a
+payee taken off and listed again waits again.
+
+The policy is read twice. When a payment is proposed, its destinations are
+checked against the payee list and the hold, so a refused payee is refused
+before anybody signs. When it is submitted, the whole policy is checked again
+against the signatures it has, after the network's weight: a policy changed
+while it was being signed applies.
+
+**Where it is enforced.** On a classic multisig the network does not know any
+of this. stelfin enforces it, before it proposes and before it submits; a
+signer who signs the same envelope in another wallet and submits it is bound
+only by the account's thresholds. `/policy` and the signing page both say so.
+Making the network enforce it would mean a treasury held by a contract, and
+those have rules of their own: a `dao_treasury`'s members vote, and it waits
+before it pays. stelfin keeps no policy for one, and does not put these rules
+into the contract, because a second set of rules beside the contract's own
+votes would be two authorities over one treasury.
+
+What it does not cover, stated so nobody finds it out:
+
+- A role is read from roles granted to a member directly, matched by the
+  address that signed. A signer whose address is linked to no member, or who
+  holds a role only through a binding (a Discord role, or being a Telegram
+  group's admin), counts as a signer but not as having a role.
+- Payees are matched by exact address. A payment to a muxed `M…` address does
+  not match its account's `G…` entry, so it is treated as unlisted, which errs
+  towards refusing.
+- A contract call the treasury signs (`/invoke`) names no payee and no amount
+  the policy can read, so neither the payee list nor the tiers apply to it. The
+  contract has to be allowed first (`/contract allow`), which only an admin can do.
+- `/limits` is still set by an admin alone, with no signatures. It caps what is
+  put to the signers; the policy decides who must sign.
+- The approve page shows the network's weight. Whether the policy is met is
+  said in chat: `/approve`, and `/execute` when it holds a payment back.
+
 ### What is next
 
 Nothing on this list is waiting to be built. What is left is what no test here
