@@ -118,6 +118,10 @@ type fakeSender struct {
 	draftTo     string
 	selectors   []string
 	grantsAsked []string
+	// policiesAsked is every policy put to a treasury's signers, in order.
+	policiesAsked []store.ApprovalRules
+	// payErr, when set, is what ProposePayment returns.
+	payErr      error
 	contractErr error
 	invoked     []string
 
@@ -185,7 +189,11 @@ func (f *fakeSender) ProposePayment(
 	f.mu.Lock()
 	fakeProposalSeq++
 	n := fakeProposalSeq
+	payErr := f.payErr
 	f.mu.Unlock()
+	if payErr != nil {
+		return nil, payErr
+	}
 
 	digest := sha256.Sum256([]byte(fmt.Sprintf("pay %d", n)))
 	proposal, err := f.db.CreateProposal(ctx, store.CreateProposalParams{
@@ -1053,6 +1061,48 @@ func (f *fakeSender) PrepareGrant(
 		Connector: row, Treasury: tr, PerHour: perHour,
 		Statement: "stelfin-connector-grant-1\nconnector\t" + name + "\nmay\tread.range\n" +
 			fmt.Sprintf("rate\t%d calls an hour\n", perHour) + "surface\tabc\n",
+	}, nil
+}
+
+// Policy reads what the store holds, as the api would.
+func (f *fakeSender) Policy(ctx context.Context, scope api.Scope, treasury store.TreasuryID) (*api.PolicyState, error) {
+	tr, err := f.db.Treasury(ctx, scope.Org, treasury)
+	if err != nil {
+		return nil, err
+	}
+	state := &api.PolicyState{Treasury: tr, Asset: "USDC"}
+	p, err := f.db.PolicyInForce(ctx, scope.Org, treasury)
+	if errors.Is(err, store.ErrNoPolicy) {
+		return state, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	state.Policy = &p
+	state.PayableFrom, err = f.db.PayableFrom(ctx, treasury)
+	return state, err
+}
+
+// PreparePolicy checks the rules as the api would and records them.
+func (f *fakeSender) PreparePolicy(
+	ctx context.Context, scope api.Scope, _ store.IdentityID, _ store.MemberID,
+	treasury store.TreasuryID, rules store.ApprovalRules,
+) (*api.PolicyRequest, error) {
+	rules, err := api.NormaliseRules(rules)
+	if err != nil {
+		return nil, err
+	}
+	tr, err := f.db.Treasury(ctx, scope.Org, treasury)
+	if err != nil {
+		return nil, err
+	}
+	f.mu.Lock()
+	f.policiesAsked = append(f.policiesAsked, rules)
+	f.mu.Unlock()
+	return &api.PolicyRequest{
+		Challenge: &api.LinkChallenge{Hash: strings.Repeat("d", 64)},
+		Treasury:  tr, Version: 1, Rules: rules,
+		Statement: "stelfin-approval-policy-1\ntreasury\t" + tr.Address + "\nversion\t1\noutside\t" + rules.Outside + "\n",
 	}, nil
 }
 

@@ -268,6 +268,9 @@ func (s *Service) proposalRefusal(
 	case errors.Is(err, api.ErrReadOnly):
 		return readOnlyReply, true, nil
 	}
+	if reply, ok := policyRefusal(treasury, err); ok {
+		return "I haven't put that to the signers. " + reply, true, nil
+	}
 	return "", false, err
 }
 

@@ -118,6 +118,9 @@ func (s *Service) pay(ctx context.Context, r *request) error {
 				"Finish it with /approve %d and /execute %d, or withdraw it with /cancel %d.",
 			treasuryName(treasury), open.ID, open.ID, open.ID, open.ID))
 	case err != nil:
+		if reply, ok := policyRefusal(treasury, err); ok {
+			return r.reply(ctx, "I haven't put that to the signers. "+reply)
+		}
 		return err
 	}
 
@@ -139,9 +142,9 @@ func (s *Service) pay(ctx context.Context, r *request) error {
 			"It needs signing weight %d and has %d. Sign it here:\n%s\n\n"+
 			"Everyone else signing runs /approve %d to get their own link — this "+
 			"one is yours. Whoever is last can submit it, or anyone can run "+
-			"/execute %d once it has the weight.",
+			"/execute %d once it has the weight.%s",
 		view.Proposal.ID, treasuryName(treasury), what,
-		view.Need, view.Have, link, view.Proposal.ID, view.Proposal.ID))
+		view.Need, view.Have, link, view.Proposal.ID, view.Proposal.ID, policyLine(view)))
 }
 
 // overCeilingReply says which limit a proposal ran into and who can change it.
@@ -211,9 +214,9 @@ func (s *Service) approve(ctx context.Context, r *request) error {
 		"Proposal #%d has weight %d of %d.\n\n"+
 			"Your link, valid for %d minutes:\n%s\n\n"+
 			"The page shows what the envelope actually does, read from the "+
-			"envelope rather than from what stelfin says about it.",
+			"envelope rather than from what stelfin says about it.%s",
 		view.Proposal.ID, view.Have, view.Need,
-		int(approveLinkLifetime.Minutes()), link))
+		int(approveLinkLifetime.Minutes()), link, policyLine(view)))
 }
 
 // execute submits a proposal that has reached its threshold.
@@ -251,6 +254,9 @@ func (s *Service) execute(ctx context.Context, r *request) error {
 	case errors.As(err, &refused):
 		return r.reply(ctx, refusedReply(view.Proposal.ID, refused))
 	case err != nil:
+		if reply, ok := policyRefusal(view.Treasury, err); ok {
+			return r.reply(ctx, fmt.Sprintf("Proposal #%d was not submitted. %s", view.Proposal.ID, reply))
+		}
 		return err
 	}
 
@@ -520,12 +526,13 @@ func (s *Service) namedProposal(ctx context.Context, r *request) (*api.ProposalV
 // caller has nothing left to do.
 func (s *Service) soleTreasury(ctx context.Context, r *request) (store.Treasury, error) {
 	name := strings.TrimSpace(r.msg.Options["treasury"])
-	if name == "" && (r.msg.Command == "pay" || r.msg.Command == "statement") {
+	if name == "" && (r.msg.Command == "pay" || r.msg.Command == "statement" || r.msg.Command == "policy") {
 		// Wherever in the line it was written. /pay's own reading takes
 		// everything after the address as a memo, and /statement everything
 		// else as its period, so a treasury named after some other
 		// "name:value" word would otherwise be read as prose and the command
-		// would ask which treasury it had just been told.
+		// would ask which treasury it had just been told. /policy likewise
+		// reads the rest of the line as the change.
 		args, _ := named(r.msg, "treasury")
 		name = args["treasury"]
 	}

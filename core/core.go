@@ -62,6 +62,9 @@ type Sender interface {
 	RegisterConnector(ctx context.Context, scope api.Scope, by store.MemberID, name, kind string) (store.Connector, error)
 	PrepareGrant(ctx context.Context, scope api.Scope, identity store.IdentityID, by store.MemberID,
 		name string, treasury store.TreasuryID, perHour int) (*api.GrantRequest, error)
+	Policy(ctx context.Context, scope api.Scope, treasury store.TreasuryID) (*api.PolicyState, error)
+	PreparePolicy(ctx context.Context, scope api.Scope, identity store.IdentityID, by store.MemberID,
+		treasury store.TreasuryID, rules store.ApprovalRules) (*api.PolicyRequest, error)
 	ReadConnector(ctx context.Context, scope api.Scope, name, selector string) (connector.Observation, store.Connector, error)
 	DraftPayroll(ctx context.Context, scope api.Scope, by store.MemberID, name, selector, memo string) (store.Draft, error)
 	ProposeDraft(ctx context.Context, scope api.Scope, id store.DraftID, treasury store.TreasuryID,

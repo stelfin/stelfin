@@ -88,6 +88,7 @@ func (s *Service) registerCommands() {
 	cmds = append(cmds, s.assetCommands()...)
 	cmds = append(cmds, s.reclaimCommands()...)
 	cmds = append(cmds, s.statementCommands()...)
+	cmds = append(cmds, s.policyCommands()...)
 	cmds = append(cmds, s.provisioningCommands()...)
 	cmds = append(cmds, s.workspaceCommands()...)
 	cmds = append(cmds, s.connectorCommands()...)
