@@ -677,6 +677,11 @@ func (s *Server) handleLinkSubmit(w http.ResponseWriter, r *http.Request) {
 		body["signed_by"] = done.Grant.Grant.SignedBy
 		body["threshold"] = done.Grant.Threshold
 		body["connector"] = done.Grant.Connector.Name
+	case done.Policy != nil:
+		body["address"] = done.Policy.Treasury.Address
+		body["signed_by"] = done.Policy.Policy.SignedBy
+		body["threshold"] = done.Policy.Threshold
+		body["version"] = done.Policy.Policy.Version
 	}
 	s.writeJSON(w, http.StatusOK, body)
 }
@@ -830,6 +835,19 @@ func (s *Server) writeError(w http.ResponseWriter, err error) {
 		http.Error(w, "not found", http.StatusNotFound)
 	case errors.Is(err, store.ErrProposalClosed), errors.Is(err, store.ErrProposalAlreadyOpen):
 		http.Error(w, "this proposal is no longer open", http.StatusConflict)
+	case errors.Is(err, ErrBadPolicy):
+		http.Error(w, "that policy cannot be put in force", http.StatusBadRequest)
+	case errors.Is(err, store.ErrPolicyChanged):
+		http.Error(w, "another version of the policy was put in force first; ask again",
+			http.StatusConflict)
+	case errors.Is(err, ErrPayeeNotListed), errors.As(err, new(*PayeeOnHoldError)):
+		// 422: nothing about the request is wrong, and no number of signatures
+		// will make the treasury's own policy let this payment through.
+		http.Error(w, "the treasury's approval policy does not let this payee be paid",
+			http.StatusUnprocessableEntity)
+	case errors.Is(err, ErrPolicyNotMet):
+		http.Error(w, "the treasury's approval policy needs more signatures first",
+			http.StatusConflict)
 	case errors.Is(err, ErrNotEnoughSignatures):
 		// 409 rather than 400: the request is fine and the state is not yet
 		// ready. Retrying it unchanged is exactly the wrong thing to do, and

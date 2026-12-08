@@ -132,6 +132,13 @@ func (s *Service) LoadChallenge(ctx context.Context, scope Scope, hash string) (
 		}
 		out.Statement = request.Statement
 	}
+	if c.Purpose == store.PurposeSetPolicy {
+		request, err := s.store.PolicyRequest(ctx, scope.Org, hash)
+		if err != nil {
+			return nil, err
+		}
+		out.Statement = request.Statement
+	}
 	return out, nil
 }
 

@@ -99,10 +99,18 @@ type ProposalView struct {
 	Have, Need int32
 	Signed     []string
 	Missing    []string
+
+	// Policy is what the treasury's own approval policy asks of this
+	// proposal, and how much of it is met. Nil when it has none.
+	Policy *PolicyCheck
 }
 
-// Ready reports whether the envelope would be accepted on weight alone.
-func (v *ProposalView) Ready() bool { return v.Need > 0 && v.Have >= v.Need }
+// Weighed reports whether the envelope would be accepted on weight alone.
+func (v *ProposalView) Weighed() bool { return v.Need > 0 && v.Have >= v.Need }
+
+// Ready reports whether it can be submitted: the network's weight, and the
+// treasury's own policy.
+func (v *ProposalView) Ready() bool { return v.Weighed() && (v.Policy == nil || v.Policy.Met()) }
 
 // ProposePayment builds a treasury payment and opens it for approval.
 //
@@ -143,6 +151,11 @@ func (s *Service) ProposePayment(
 	if treasury.Kind != store.TreasuryClassic {
 		return nil, fmt.Errorf("api: %s is a contract account; its authorisation is not signatures",
 			treasury.Address)
+	}
+	// A payee the policy refuses, or one still on hold, is refused here,
+	// before anybody is asked to sign something that will not be sent.
+	if err := s.checkPayees(ctx, scope, treasury, []string{p.Destination}); err != nil {
+		return nil, err
 	}
 
 	return s.openProposal(ctx, scope, org, treasury, "payment", []txnbuild.Operation{&txnbuild.Payment{
@@ -303,6 +316,10 @@ func (s *Service) viewOf(
 	// channel does not see the roster shuffle every time somebody asks.
 	sort.Strings(view.Signed)
 	sort.Strings(view.Missing)
+
+	if view.Policy, err = s.policyCheck(ctx, scope, treasury, proposal, tx, view.Signed); err != nil {
+		return nil, err
+	}
 	return view, nil
 }
 
@@ -411,8 +428,16 @@ func (s *Service) ExecuteProposal(
 	if view.Proposal.Status != store.ProposalOpen {
 		return nil, fmt.Errorf("%w: %d is %s", store.ErrProposalClosed, id, view.Proposal.Status)
 	}
-	if !view.Ready() {
+	if !view.Weighed() {
 		return nil, fmt.Errorf("%w: %d of %d", ErrNotEnoughSignatures, view.Have, view.Need)
+	}
+	// The treasury's own rules, checked again here and not only when it was
+	// proposed: a payee's hold, the list and the tiers are what they are now.
+	if view.Policy != nil && !view.Policy.Met() {
+		if view.Policy.Blocked != nil {
+			return nil, view.Policy.Blocked
+		}
+		return nil, &PolicyError{Check: view.Policy}
 	}
 
 	// The sequence guard. The envelope is valid only at SourceSeq, so if the

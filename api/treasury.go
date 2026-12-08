@@ -190,6 +190,7 @@ type CompletedLink struct {
 	Member   *LinkResult
 	Treasury *TreasuryLinkResult
 	Grant    *GrantResult
+	Policy   *PolicyResult
 }
 
 // SubmitChallenge completes whichever handshake this challenge was issued for.
@@ -237,6 +238,13 @@ func (s *Service) SubmitChallenge(
 			return nil, err
 		}
 		return &CompletedLink{Purpose: c.Purpose, Grant: res}, nil
+
+	case store.PurposeSetPolicy:
+		res, err := s.SubmitPolicy(ctx, scope, hash, signedXDR)
+		if err != nil {
+			return nil, err
+		}
+		return &CompletedLink{Purpose: c.Purpose, Policy: res}, nil
 
 	default:
 		return nil, fmt.Errorf("%w: %s", ErrNoChallenge, hash)

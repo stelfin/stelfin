@@ -78,6 +78,10 @@ type Proposal struct {
 	ExpiresAt   time.Time
 	ResolvedAt  *time.Time
 	SubmittedTx string
+
+	// Amount is what it moves out of its treasury in the deployment's asset,
+	// as recorded when it was opened. Zero for one that moves none of it.
+	Amount money.Stroops
 }
 
 // CreateProposalParams describes a new proposal.
@@ -109,13 +113,14 @@ type CreateProposalParams struct {
 const proposalColumns = `
 	id, org_id, treasury_id, kind, base_xdr, tx_hash, source_seq,
 	description_canonical, description_digest, status, created_by,
-	created_at, expires_at, resolved_at, COALESCE(submitted_hash, '')`
+	created_at, expires_at, resolved_at, COALESCE(submitted_hash, ''),
+	COALESCE(amount_stroops, 0)`
 
 func scanProposal(row pgx.Row) (Proposal, error) {
 	var p Proposal
 	err := row.Scan(&p.ID, &p.Org, &p.Treasury, &p.Kind, &p.XDR, &p.Hash, &p.SourceSeq,
 		&p.Description, &p.Digest, &p.Status, &p.CreatedBy,
-		&p.CreatedAt, &p.ExpiresAt, &p.ResolvedAt, &p.SubmittedTx)
+		&p.CreatedAt, &p.ExpiresAt, &p.ResolvedAt, &p.SubmittedTx, &p.Amount)
 	return p, err
 }
 

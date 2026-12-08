@@ -313,6 +313,13 @@ func (s *Service) proposeBatch(
 		return nil, fmt.Errorf("api: %s is a contract account; its authorisation is not signatures",
 			treasury.Address)
 	}
+	destinations := make([]string, 0, len(batch.Rows))
+	for _, row := range batch.Rows {
+		destinations = append(destinations, row.Destination)
+	}
+	if err := s.checkPayees(ctx, scope, treasury, destinations); err != nil {
+		return nil, err
+	}
 
 	lines := make([]settlement.PayrollLine, 0, len(batch.Rows))
 	for _, row := range batch.Rows {
