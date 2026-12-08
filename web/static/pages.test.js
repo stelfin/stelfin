@@ -41,6 +41,9 @@ const NEEDS = {
   "link.js": ["linktoken.js", "stellar-sdk.min.js", "devicekey.js", "chain.js", "clipboard.js", "wallet.js"],
   // Reads a call to a treasury contract out of its description, or refuses.
   "treasury.js": ["stellar-sdk.min.js"],
+  // Reads what a statement file covers, for the page to say before saving it.
+  "statementfile.js": [],
+  "statement.js": ["linktoken.js", "statementfile.js"],
   "call.js": [
     "linktoken.js", "stellar-sdk.min.js", "describe.js", "policy.js", "treasury.js",
     "devicekey.js", "chain.js", "clipboard.js", "wallet.js",
