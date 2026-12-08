@@ -18,14 +18,14 @@ const WHERE =
 
 const GET_STARTED = LIVE
   ? `Add stelfin to ${WHERE} with the button on this page, and have an admin of the group run /setup there. Each person who will sign then runs /link to prove a wallet is theirs. It runs on Stellar's test network, so nothing you move is real money: the steps under "Try it on testnet" get you a wallet and test funds.`
-  : "The Telegram and Discord bots are being built in the open right now, and the source link on this page is the honest answer until they are ready. Nothing here is live yet.";
+  : "The Telegram bot is being built in the open right now, with Discord to follow, and the source link on this page is the honest answer until they are ready. Nothing here is live yet.";
 
 export const FAQS: FaqItem[] = [
   {
     id: "what-is-stelfin",
     question: "What is stelfin?",
     answer:
-      "A non-custodial bot your DAO runs its Stellar treasury through, from Telegram or Discord. A member proposes a payment in the group chat, the treasury's signers approve it on their own devices, and it settles on Stellar.",
+      "A non-custodial bot your DAO runs its Stellar treasury through, from Telegram, with Discord coming soon. A member proposes a payment in the group chat, the treasury's signers approve it on their own devices, and it settles on Stellar.",
   },
   {
     id: "download-app",

@@ -62,7 +62,7 @@ func TestChannelValidRejectsUnknown(t *testing.T) {
 			t.Fatalf("%q should be valid", c)
 		}
 	}
-	for _, c := range []chat.Channel{"", "whatsapp", "TELEGRAM", "../etc"} {
+	for _, c := range []chat.Channel{"", "slack", "TELEGRAM", "../etc"} {
 		if c.Valid() {
 			t.Fatalf("%q should not be valid", c)
 		}

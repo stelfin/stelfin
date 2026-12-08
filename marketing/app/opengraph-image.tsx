@@ -1,6 +1,6 @@
 import { ImageResponse } from "next/og";
 
-export const alt = "stelfin: run your DAO treasury from Telegram and Discord";
+export const alt = "stelfin: run your DAO treasury from Telegram";
 export const size = { width: 1200, height: 630 };
 export const contentType = "image/png";
 
@@ -66,7 +66,7 @@ export default function Image() {
         </div>
 
         <div style={{ display: "flex", fontSize: 30, color: "#7dd6a0" }}>
-          Non-custodial Stellar operations, in Telegram and Discord
+          Non-custodial Stellar operations, in Telegram. Discord soon
         </div>
       </div>
     ),

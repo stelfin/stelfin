@@ -6,9 +6,8 @@ export const SITE = {
 
 // Where the bot is, once it is somewhere.
 //
-// The site used to have a chat button that pointed at wa.me/000000000000: a
-// placeholder that read as a working front door and went nowhere. A dead call
-// to action is worse than none, because it spends the one moment a visitor was
+// A chat button that points at a bot which does not exist reads as a working
+// front door and goes nowhere. A dead call to action is worse than none, because it spends the one moment a visitor was
 // willing to act. So nothing here links to a bot until it is told where one
 // is — and it is told by the environment, at build time, and not by an edit:
 //

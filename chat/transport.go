@@ -70,9 +70,9 @@ type Starter interface {
 // ErrLinkInPublic reports an attempt to post an authority-carrying link
 // somewhere more than the actor can read it.
 //
-// A confirmation link is single-use payment authority. The WhatsApp-era code
-// worried about preview crawlers fetching it; in a group the bystander problem
-// is worse, because every member can see the link and any of them can tap it
+// A confirmation link is single-use payment authority. In a direct message the
+// worry is a preview crawler fetching it; in a group the bystander problem is
+// worse, because every member can see the link and any of them can tap it
 // first. Making this a refusal rather than a convention means a new command
 // cannot leak authority by forgetting a flag.
 var ErrLinkInPublic = errors.New("chat: a reply carrying an authority link must be ephemeral")

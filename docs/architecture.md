@@ -7,11 +7,7 @@ Telegram and Discord, with a connector layer so the other tools a community
 touches on-chain are reachable from the same place.
 
 This document is the plan being built from, and the record of what building
-it found. It replaces the plan for the WhatsApp wallet stelfin began as — that
-document described a zkLogin/Groth16 authentication model and a Soroban custom
-account that were never built and are not in scope. Nothing of it is preserved
-except the parts that turned out to be right about money, which are recorded in
-the design record instead.
+it found.
 
 ## Settled decisions
 
@@ -233,7 +229,7 @@ Every phase ends with `make check` green and something demonstrable.
 
 | Phase | Contents |
 |---|---|
-| 0 | Excise WhatsApp; introduce `chat/` and the conformance suite; route `POST /webhook/{channel}`; rewrite the docs; remove the dead marketing CTA |
+| 0 | Introduce `chat/` and the conformance suite; route `POST /webhook/{channel}` |
 | 1 | Telegram transport |
 | 2 | Discord transport |
 | 3 | Multi-tenant schema (fresh migration set) and `ledger/store` |

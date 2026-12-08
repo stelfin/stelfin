@@ -163,7 +163,7 @@ func TestOrgForUnregisteredSpaceIsSilence(t *testing.T) {
 	}{
 		{chat.Telegram, "-999999999"},
 		{chat.Discord, "-100001"}, // same id, different platform
-		{"whatsapp", "-100001"},   // a channel this build does not serve
+		{"slack", "-100001"},      // a channel this build does not serve
 		{chat.Telegram, ""},
 	} {
 		_, ok, err := s.OrgForSpace(ctx, c.channel, c.space)
@@ -219,7 +219,7 @@ func TestCreateOrgRejectsBadInput(t *testing.T) {
 		"slug with space": func(p *CreateOrgParams) { p.Slug = "not a slug" },
 		"slug uppercase":  func(p *CreateOrgParams) { p.Slug = "NotASlug!" },
 		"no display name": func(p *CreateOrgParams) { p.DisplayName = "  " },
-		"bad channel":     func(p *CreateOrgParams) { p.Channel = "whatsapp" },
+		"bad channel":     func(p *CreateOrgParams) { p.Channel = "slack" },
 		"no space":        func(p *CreateOrgParams) { p.SpaceID = "" },
 		"bad network":     func(p *CreateOrgParams) { p.Network = "futurenet" },
 	} {

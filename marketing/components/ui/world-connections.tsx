@@ -1,6 +1,6 @@
 // A dot-matrix world map with animated arcs between several city pairs — "a
 // message becomes a payment, anywhere" as a visual instead of a device
-// screenshot. Deterministic (no Math.random) so server and client render
+// screenshot. Deterministic, so server and client render
 // identically; the motion itself is native SVG <animateMotion>, not JS, so
 // this needs no "use client" and ships no extra script.
 

@@ -8,8 +8,8 @@
 // Two separations carry the design.
 //
 // Who spoke is not where to reply. In a one-to-one chat those collapse into a
-// single phone number, which is why the WhatsApp-era code had one Send(to,
-// body) and got away with it. In a group they are different facts: the actor is
+// single address, and one Send(to, body) would do. In a group they are
+// different facts: the actor is
 // a person with roles, the conversation is a room several hundred people can
 // read. Merging them is how a payment link ends up posted where everyone can
 // tap it.

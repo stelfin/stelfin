@@ -8,7 +8,7 @@ const geist = Geist({ subsets: ["latin"], variable: "--font-sans", display: "swa
 
 const geistMono = Geist_Mono({ subsets: ["latin"], variable: "--font-mono", display: "swap" });
 
-const title = "stelfin: run your DAO treasury from Telegram and Discord";
+const title = "stelfin: run your DAO treasury from Telegram";
 const description =
   "Propose a payment in the group chat. Signers approve it on their own devices. No signer's key ever leaves their phone, and stelfin never holds one.";
 

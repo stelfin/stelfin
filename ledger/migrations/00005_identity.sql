@@ -7,8 +7,8 @@
 -- to create — so a deployment anyone can add a bot to is a deployment anyone can
 -- spend XLM from, unless the default is off.
 --
--- WhatsApp priced this out for us by making Meta verify a phone number first.
--- Nothing does that here, so the gate is explicit: an admin turns provisioning
+-- No platform verifies anyone before they can add the bot, so the gate is
+-- explicit: an admin turns provisioning
 -- on, and only after the workspace has proved control of a treasury.
 ALTER TABLE orgs
     ADD COLUMN enroll_budget_stroops bigint NOT NULL DEFAULT 0

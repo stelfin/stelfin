@@ -30,7 +30,7 @@ export function Footer() {
           </div>
 
           {/* One destination, not two.
-              The second icon linked to SITE.appUrl (the Render service), whose
+              The second icon linked to SITE.appUrl (the API server), whose
               "/" redirects straight back to this marketing site — so the only
               other call to action in the footer returned the visitor to the
               page they were already on. That is the dead-CTA failure this

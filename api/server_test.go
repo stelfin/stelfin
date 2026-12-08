@@ -116,7 +116,7 @@ func TestWebhookRoutesByChannel(t *testing.T) {
 		t.Errorf("authenticated delivery status = %d, want 200", rec.Code)
 	}
 
-	for _, path := range []string{"/webhook/discord", "/webhook/whatsapp", "/webhook/../etc", "/webhook/"} {
+	for _, path := range []string{"/webhook/discord", "/webhook/slack", "/webhook/../etc", "/webhook/"} {
 		req := httptest.NewRequest(http.MethodPost, path, bytes.NewReader(body))
 		req.Header.Set(chattest.FakeAuthHeader, chattest.FakeSecret)
 		if rec := do(t, srv, req); rec.Code == http.StatusOK {

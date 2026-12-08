@@ -1,10 +1,11 @@
 # stelfin
 
-**A non-custodial DAO treasury bot on Stellar, run from Telegram and Discord.**
+**A non-custodial DAO treasury bot on Stellar, run from Telegram. Discord is coming soon.**
 
 **Try it:** add [@stelfin_bot](https://t.me/stelfin_bot) to a Telegram group, or
 see [stelfin.vercel.app](https://stelfin.vercel.app). Testnet only, not for real
-money. Discord is not open yet; to run your own, see
+money. Discord is coming soon: the transport is built but no public bot runs
+it yet. To run your own, see
 [docs/running-locally.md](docs/running-locally.md).
 
 stelfin lets a DAO act on-chain from the group chat it already lives in: payments,
@@ -87,7 +88,7 @@ an admin of a workspace with a proved treasury turns it on, and capped after tha
 | Language        | Go 1.25                                         |
 | Blockchain      | `github.com/stellar/go-stellar-sdk`             |
 | Database        | PostgreSQL via `pgx/v5`, migrations via `goose` |
-| Messaging       | Telegram Bot API, Discord Interactions           |
+| Messaging       | Telegram Bot API; Discord Interactions (coming soon) |
 | Intent decoding | Any OpenAI-compatible model, or Anthropic Claude; a fixed grammar with neither |
 
 ## Getting started

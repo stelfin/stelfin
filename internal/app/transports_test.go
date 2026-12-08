@@ -86,11 +86,11 @@ func TestPreparingStopsWithTheServer(t *testing.T) {
 // with a deployment must not take the deployment's deliveries away by starting.
 func TestTelegramIsOnlyPointedAtAnAddressItCanReach(t *testing.T) {
 	for base, want := range map[string]string{
-		"https://stelfin.onrender.com":  "https://stelfin.onrender.com/webhook/telegram",
-		"https://stelfin.onrender.com/": "https://stelfin.onrender.com/webhook/telegram",
-		"http://localhost:8080":         "",
-		"http://127.0.0.1:8080":         "",
-		"":                              "",
+		"https://stelfin.example":  "https://stelfin.example/webhook/telegram",
+		"https://stelfin.example/": "https://stelfin.example/webhook/telegram",
+		"http://localhost:8080":    "",
+		"http://127.0.0.1:8080":    "",
+		"":                         "",
 	} {
 		if got := telegramWebhookURL(base); got != want {
 			t.Errorf("telegramWebhookURL(%q) = %q, want %q", base, got, want)
