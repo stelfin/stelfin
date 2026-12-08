@@ -178,6 +178,7 @@ bot's replies open somebody else's page.
 | its owner | `/reclaim` | A link to hand a provisioned wallet back, once it is empty. |
 | anyone | `/save mum G…`, `/saved`, `/forget mum` | Names for addresses, private to whoever saved them: "send 5 to mum". |
 | anyone | `/send 5 to mum` | The same as writing the sentence. On Discord, the only way to. |
+| an admin | `/statement`, `/statement 2026-11`, `/statement 2026-Q4`, `/statement 2026-11-01 to 2026-11-15` | A link to download the treasury's statement for the period as CSV: each movement in and out, and the opening and closing balance in each asset. Last month if no period is given. The link lasts 15 minutes, and stops working if the admin who asked stops being one. |
 | an admin | `/limits payment 5000 daily 20000` | Ceilings on what is put to this treasury's signers. `/limits` shows them. |
 | an admin | `/connect` | A code that adds another server or group to this workspace. |
 | a space admin | `/connect <code>` | In the new space: joins it to the workspace the code came from. |

@@ -81,6 +81,13 @@ their first payment. Provisioning costs the operator real XLM, so it is off unti
 an admin of a workspace with a proved treasury turns it on, and capped after that;
 `/reclaim` hands an account back and releases its reserve.
 
+An admin can take a treasury's books out for reconciliation. `/statement 2026-11`
+replies with a private link to a CSV of every movement in and out over the period,
+with the opening and closing balance in each asset and the transaction hash on
+every line. It is read from stelfin's own books, which follow a treasury from the
+day it was linked. The link lasts 15 minutes and stops working if whoever asked
+for it stops being an admin.
+
 ## Tech stack
 
 | Layer           | Technology                                      |

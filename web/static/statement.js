@@ -22,7 +22,7 @@
   const REFUSALS = {
     400: ["This period cannot be a statement.", "Ask again with /statement for a period of one day to a year."],
     401: ["This link has expired.", "Statement links last a few minutes. Ask for a new one with /statement."],
-    403: ["Only an admin can have this statement.", "An admin of the workspace can ask for it with /statement."],
+    403: ["This statement is no longer available.", "Only an admin can have it, and whoever asked for it is no longer one."],
     404: ["This statement is not available.", "The treasury may have been removed from the workspace. Ask again with /statement."],
     409: ["stelfin's books do not follow this treasury.", "Its address is booked as somebody's own wallet, so a statement of it would be theirs."],
     422: ["Too many movements for one statement.", "Ask again with /statement for a shorter period."],
