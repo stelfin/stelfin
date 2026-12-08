@@ -16,14 +16,18 @@
   const TREASURY = "link_treasury";
   const GRANT = "grant_connector";
   const SETUP = "connector_setup";
+  const POLICY = "set_policy";
 
   // The data entry a statement's digest travels in. A challenge that carries
   // one is asking for more than proof of control, whatever it is labelled.
   const STATEMENT_KEY = "stelfin statement";
 
-  // Several signers pass one envelope between them for these two, so a
+  // Several signers pass one envelope between them for these, so a
   // signature that is not yet enough is progress and not a refusal.
-  const collected = (purpose) => purpose === TREASURY || purpose === GRANT;
+  const collected = (purpose) => purpose === TREASURY || purpose === GRANT || purpose === POLICY;
+
+  // These are agreements to a statement, and their envelope must commit to one.
+  const agreement = (purpose) => purpose === GRANT || purpose === POLICY;
 
   // notice writes into the one alert box. `keepGoing` is what separates a dead
   // end from a step: a treasury envelope that has some signatures but not
@@ -161,6 +165,20 @@
       done: "Connector granted",
       doneLede: "You can close this page and go back to your chat.",
     },
+    [POLICY]: {
+      heading: "Agree an approval policy",
+      statementHeading: "What signing this agrees to",
+      lede:
+        "The signers of this treasury are being asked to put these approval " +
+        "rules in force. It takes the same signatures a payment takes. The " +
+        "envelope can never be submitted, so signing it cannot move anything.",
+      pasteHeading: "Sign in your wallet",
+      pasteNote:
+        "Copy the envelope below, sign it, and pass it on. Each signer adds " +
+        "to the same envelope; paste it back once it has enough signatures.",
+      done: "Policy in force",
+      doneLede: "You can close this page and go back to your chat.",
+    },
   };
 
   // statementIn returns the digest a challenge commits to, or null.
@@ -198,7 +216,16 @@
     may: "May",
     rate: "Limit",
     cannot: "Cannot",
+    version: "Version",
+    tier: "Over an amount",
+    outside: "Anyone not listed",
+    hold: "New payees",
+    payee: "Payee",
+    enforced: "Enforced",
   };
+
+  // Lines that are sentences, shown as text rather than as code.
+  const PROSE = new Set(["cannot", "rate", "kind", "reaches", "tier", "outside", "hold", "enforced"]);
 
   // renderStatement draws the statement, line for line, from the same text
   // that was hashed. Nothing here is a summary and nothing is left out.
@@ -215,7 +242,8 @@
       const dt = document.createElement("dt");
       dt.textContent = STATEMENT_LABELS[key] || key;
       const dd = document.createElement("dd");
-      if (key === "cannot" || key === "rate" || key === "kind" || key === "reaches") {
+      if (PROSE.has(key)) {
+        dd.className = "prose";
         dd.textContent = value;
       } else {
         const code = document.createElement("code");
@@ -305,6 +333,12 @@
   }
 
   function explain(err, purpose) {
+    if (err.status === 409 && purpose === POLICY) {
+      return [
+        "The policy changed while this was being signed.",
+        "Another version was put in force first, so this one would undo it. Ask stelfin again in your chat.",
+      ];
+    }
     if (err.status === 409 && purpose === GRANT) {
       return [
         "The connector has changed since this was requested.",
@@ -350,11 +384,12 @@
       const weighed = collected(res.purpose) && Array.isArray(res.signed_by);
       $("doneLede").textContent = !weighed
         ? copy.doneLede
-        : (res.purpose === GRANT ? "Signed by " : "Proved by ") +
+        : (agreement(res.purpose) ? "Signed by " : "Proved by ") +
           res.signed_by.length +
           " of the account's signers, against a threshold of " +
           res.threshold +
           (res.purpose === GRANT ? ". stelfin may now use " + res.connector + " as stated" : "") +
+          (res.purpose === POLICY ? ". Version " + res.version + " of the approval policy is now in force" : "") +
           ". You can close this page and go back to your chat.";
       $("alert").hidden = true;
       $("pending").hidden = true;
@@ -419,14 +454,15 @@
         if ((await sha256Hex(data.statement)) !== committed) {
           throw new Error("the statement shown is not the one this challenge commits to");
         }
-      } else if (data.statement || purpose === GRANT) {
-        throw new Error("this grant's challenge commits to no statement");
+      } else if (data.statement || agreement(purpose)) {
+        throw new Error("this challenge asks for agreement and commits to no statement");
       }
     } catch (err) {
       fail("stelfin will not ask you to sign this.", err.message);
       return;
     }
     if (committed !== null) {
+      if (copy.statementHeading) $("statementHeading").textContent = copy.statementHeading;
       renderStatement(data.statement);
       $("grant").hidden = false;
     }

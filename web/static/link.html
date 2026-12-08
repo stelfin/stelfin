@@ -62,6 +62,9 @@
   .row { display: flex; justify-content: space-between; gap: 1rem; padding: 0.4rem 0; font-size: var(--t-sm); }
   .row dt { color: var(--muted); margin: 0; flex: none; }
   .row dd { margin: 0; text-align: right; word-break: break-all; font-variant-numeric: tabular-nums; }
+  /* A sentence in a statement wraps between words. break-all is for the
+     addresses and digests beside it, and split "refused" into "refus ed". */
+  .row dd.prose { word-break: normal; overflow-wrap: anywhere; }
   code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: var(--t-mono); }
   button {
     width: 100%; padding: 0.85rem 1rem; font: inherit; font-weight: 600;
@@ -147,7 +150,7 @@
     </dl>
 
     <section id="grant" hidden>
-      <h2>What signing this grants</h2>
+      <h2 id="statementHeading">What signing this grants</h2>
       <dl class="statement" id="statement"></dl>
       <p class="note flush" id="grantNote">
         Your browser hashed this text itself and found the same digest inside
