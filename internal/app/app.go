@@ -98,6 +98,17 @@ func Run(log *slog.Logger) error {
 	}
 	log.Info("platform org ready", "org", platform.ID, "network", platform.Network)
 
+	// Treasuries linked before linking one also had the books follow it. Every
+	// start, because it is cheap and finds nothing once it has run.
+	caughtUp, err := db.WatchLinkedTreasuries(ctx)
+	if err != nil {
+		return err
+	}
+	if caughtUp > 0 {
+		log.Info("the books now follow treasuries they were not watching",
+			"treasuries", caughtUp)
+	}
+
 	// The platform org is one row. Every workspace is bound to a network too,
 	// and all of them have to be bound to this one.
 	if strays, err := db.OrgsOffNetwork(ctx, networkName(cfg)); err != nil {

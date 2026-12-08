@@ -289,17 +289,7 @@ func (s *Store) AddContractTreasury(
 		return Treasury{}, err
 	}
 
-	// Named for what the workspace calls it, or by its address when it calls
-	// it nothing: a workspace's treasury accounts are told apart by name.
-	name := label
-	if name == "" {
-		name = address
-	}
-	account, err := ensureAccountTx(ctx, tx, org, ledger.AccountTreasury, "", name)
-	if err != nil {
-		return Treasury{}, err
-	}
-	if err := trackAddressTx(ctx, tx, org, address, account, RoleTreasury); err != nil {
+	if err := watchTreasuryTx(ctx, tx, org, address, label); err != nil {
 		return Treasury{}, err
 	}
 	if err := tx.Commit(ctx); err != nil {

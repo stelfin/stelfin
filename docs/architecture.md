@@ -398,6 +398,13 @@ Found in the second pass, the same way:
 - **The connector layer was written and unreachable**: the guard, the sealer,
   the Sheets reader and batch payroll were tested packages that nothing in the
   running application constructed.
+- **A multisig treasury was never in the books.** Linking one recorded it and
+  did not watch its address, so its payments were read off the network and
+  skipped as nobody's; only a treasury held by a contract was followed. Linking
+  now watches it in the same transaction, a treasury linked before that is
+  caught up at start, and two treasuries a workspace gave one name each get an
+  account of their own (the second used to share the first's and go unwatched).
+  Found while building statements, which would have been empty.
 
 What end-to-end still does not cover:
 

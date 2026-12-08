@@ -312,8 +312,115 @@ func (s *Store) ConsumeTreasuryChallenge(
 	if err != nil {
 		return Treasury{}, err
 	}
+	// In the same transaction, so a treasury is never linked and unwatched.
+	if err := watchTreasuryTx(ctx, tx, t.Org, t.Address, t.Label); err != nil {
+		return Treasury{}, err
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return Treasury{}, fmt.Errorf("store: commit treasury link: %w", err)
 	}
 	return t, nil
+}
+
+// watchTreasuryTx gives a treasury a place in the books and has ingestion
+// follow its address.
+//
+// Without it a treasury's payments are read off the network and skipped as
+// nobody's, and its books, its statement and everything reconciled against
+// them say it never moved.
+//
+// An address already followed stays where it is. Most often that is this same
+// treasury being linked again. Otherwise it is a wallet somebody linked as their
+// own first, and moving those books now would split one history between two
+// accounts.
+//
+// The account is named for what the workspace calls the treasury. A name
+// another treasury here already answers to is taken by that one, so the second
+// is named by its address instead. Sharing the account would leave the second
+// treasury unwatched, because one account follows one address.
+func watchTreasuryTx(ctx context.Context, q querier, org ledger.OrgID, address, label string) error {
+	var watched bool
+	if err := q.QueryRow(ctx,
+		`SELECT EXISTS (SELECT 1 FROM tracked_addresses WHERE address = $1)`, address,
+	).Scan(&watched); err != nil {
+		return fmt.Errorf("store: is %s watched: %w", address, err)
+	}
+	if watched {
+		return nil
+	}
+
+	names := []string{address}
+	if label != "" && label != address {
+		names = []string{label, address}
+	}
+	for _, name := range names {
+		account, err := ensureAccountTx(ctx, q, org, ledger.AccountTreasury, "", name)
+		if err != nil {
+			return err
+		}
+		var taken bool
+		if err := q.QueryRow(ctx,
+			`SELECT EXISTS (SELECT 1 FROM tracked_addresses WHERE ledger_account_id = $1)`,
+			int64(account),
+		).Scan(&taken); err != nil {
+			return fmt.Errorf("store: is account %d watched: %w", account, err)
+		}
+		if taken {
+			continue
+		}
+		return trackAddressTx(ctx, q, org, address, account, RoleTreasury)
+	}
+	// Only reachable if another treasury here is called by this one's
+	// address, which a workspace would have had to do on purpose.
+	return fmt.Errorf("store: no free account in org %d to book treasury %s to", org, address)
+}
+
+// WatchLinkedTreasuries watches every linked treasury the books do not follow
+// yet, and reports how many it found.
+//
+// For treasuries linked before linking watched them. Run at start, and safe to
+// run any number of times: a second pass finds nothing. The books begin from
+// the first payment seen after this, and an opening balance covers what the
+// treasury already held, as it does for every address.
+func (s *Store) WatchLinkedTreasuries(ctx context.Context) (int, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT t.org_id, t.address, t.label
+		  FROM org_treasuries t
+		 WHERE NOT EXISTS (SELECT 1 FROM tracked_addresses w WHERE w.address = t.address)
+		 ORDER BY t.id`)
+	if err != nil {
+		return 0, fmt.Errorf("store: unwatched treasuries: %w", err)
+	}
+	type unwatched struct {
+		org            ledger.OrgID
+		address, label string
+	}
+	var found []unwatched
+	for rows.Next() {
+		var u unwatched
+		if err := rows.Scan(&u.org, &u.address, &u.label); err != nil {
+			rows.Close()
+			return 0, fmt.Errorf("store: scan unwatched treasury: %w", err)
+		}
+		found = append(found, u)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return 0, fmt.Errorf("store: unwatched treasuries: %w", err)
+	}
+
+	for _, u := range found {
+		tx, err := s.pool.Begin(ctx)
+		if err != nil {
+			return 0, fmt.Errorf("store: begin: %w", err)
+		}
+		if err := watchTreasuryTx(ctx, tx, u.org, u.address, u.label); err != nil {
+			_ = tx.Rollback(ctx)
+			return 0, err
+		}
+		if err := tx.Commit(ctx); err != nil {
+			return 0, fmt.Errorf("store: watch treasury %s: %w", u.address, err)
+		}
+	}
+	return len(found), nil
 }
