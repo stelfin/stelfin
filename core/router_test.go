@@ -427,6 +427,12 @@ func (stubLinker) IssueCallLink(_ api.Scope, hash string, _ time.Time) (string, 
 	return "https://stelfin.example/call#" + hash, nil
 }
 
+func (stubLinker) IssueStatementLink(
+	_ api.Scope, treasury store.TreasuryID, from, until, _ time.Time,
+) (string, error) {
+	return "https://stelfin.example/statement#" + api.StatementToken(treasury, from, until), nil
+}
+
 func (stubLinker) IssueApproveLink(_ api.Scope, id store.ProposalID, _ time.Time) (string, error) {
 	return fmt.Sprintf("https://stelfin.example/approve#%d", id), nil
 }

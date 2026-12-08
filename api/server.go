@@ -150,6 +150,7 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("POST /v1/proposal/execute", s.handleExecute)
 	mux.HandleFunc("GET /v1/call", s.handleCall)
 	mux.HandleFunc("POST /v1/call/submit", s.handleCallSubmit)
+	mux.HandleFunc("GET /v1/statement", s.handleStatement)
 	// Liveness: the process is up and serving. Deliberately asks nothing of
 	// anything else, because this is what a platform's health check and a
 	// keep-alive ping hit, and a database having a slow minute is not a reason
@@ -176,6 +177,7 @@ func (s *Server) Routes() http.Handler {
 		mux.Handle("GET /approve", s.cfg.Assets)
 		mux.Handle("GET /reclaim", s.cfg.Assets)
 		mux.Handle("GET /call", s.cfg.Assets)
+		mux.Handle("GET /statement", s.cfg.Assets)
 		mux.Handle("GET /static/", s.cfg.Assets)
 	}
 	return mux
@@ -783,6 +785,17 @@ func (s *Server) writeError(w http.ResponseWriter, err error) {
 		http.Error(w, "that address already belongs to another member", http.StatusConflict)
 	case errors.Is(err, store.ErrNoConnector):
 		http.Error(w, "not found", http.StatusNotFound)
+	case errors.Is(err, ErrNotAdmin):
+		http.Error(w, "only an admin of this workspace can have this", http.StatusForbidden)
+	case errors.Is(err, store.ErrNoTreasury):
+		http.Error(w, "not found", http.StatusNotFound)
+	case errors.Is(err, store.ErrNotInBooks):
+		http.Error(w, "these books do not follow that treasury", http.StatusConflict)
+	case errors.Is(err, store.ErrStatementTooLong):
+		http.Error(w, "too many movements for one statement; ask for a shorter period",
+			http.StatusUnprocessableEntity)
+	case errors.Is(err, ErrStatementPeriod):
+		http.Error(w, "a statement covers one day to a year", http.StatusBadRequest)
 	case errors.Is(err, ErrConnectorsUnavailable):
 		http.Error(w, "connectors are not available", http.StatusServiceUnavailable)
 	case errors.Is(err, ErrConnectorChanged):
