@@ -166,8 +166,10 @@ func TestAPolicyIsPutInForceOnlyByTheSigners(t *testing.T) {
 	if err != nil {
 		t.Fatalf("PreparePolicy: %v", err)
 	}
-	for _, want := range []string{"stelfin-approval-policy-1\n", "version\t1\n", f.treasury.Address(),
-		"a payment to anyone not listed is refused", "a signer using another tool is not bound by it"} {
+	for _, want := range []string{
+		"stelfin-approval-policy-1\n", "version\t1\n", f.treasury.Address(),
+		"a payment to anyone not listed is refused", "a signer using another tool is not bound by it",
+	} {
 		if !strings.Contains(request.Statement, want) {
 			t.Errorf("statement lacks %q:\n%s", want, request.Statement)
 		}

@@ -231,8 +231,10 @@ func TestExecuteSaysWhatThePolicyStillNeeds(t *testing.T) {
 		Signers: 3, HaveSigners: 2, Role: chat.RoleAdmin,
 	}}
 	body := said(t, h, message("-510008", "execute", ""))
-	for _, want := range []string{"was not submitted", "approval policy asks for more: 3 different signers, and has 2, and a signer with the admin role",
-		"signatures it has are kept"} {
+	for _, want := range []string{
+		"was not submitted", "approval policy asks for more: 3 different signers, and has 2, and a signer with the admin role",
+		"signatures it has are kept",
+	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("reply does not say %q:\n%s", want, body)
 		}
