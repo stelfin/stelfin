@@ -11,6 +11,9 @@ for a typical web app — read this before opening a pull request.
   the checks it has, and what tradeoffs were accepted on purpose rather than by
   accident. A change that looks like a simplification is often reopening a
   question already settled there.
+- If you want the guided version — one payment walked through the code, from the
+  webhook to the ledger row, with the Stellar terms explained — read
+  [docs/codebase-tour.md](docs/codebase-tour.md).
 - Read the [Code of Conduct](CODE_OF_CONDUCT.md). All participation is expected
   to follow it.
 - Open an issue before starting non-trivial work, so the approach can be agreed
