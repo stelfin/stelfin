@@ -832,6 +832,66 @@ fn the_members_can_stop_a_proposal_that_has_passed() {
     assert_eq!(f.client.total_weight(), 3);
 }
 
+/// The check made when a member change is proposed is made again when it is
+/// carried out. Two removals, each safe on its own when proposed, cannot both
+/// be carried out: the second would leave the treasury with nobody to act.
+#[test]
+fn a_change_that_would_strand_the_treasury_is_refused_when_it_is_carried_out() {
+    let env = Env::default();
+    env.ledger().set_timestamp(START);
+    let ada = Address::generate(&env);
+    let bo = Address::generate(&env);
+    let contract = env.register(
+        DaoTreasury,
+        (
+            strict(),
+            vec![&env, member(&ada, 1), member(&bo, 1)],
+            Vec::<Address>::new(&env),
+        ),
+    );
+    let client = DaoTreasuryClient::new(&env, &contract);
+
+    env.mock_all_auths();
+    let [first, second] = [&ada, &bo].map(|who| {
+        let id = client.propose(&ada, &Action::SetMember(member(who, 0)), &memo(&env));
+        client.vote(&ada, &id, &true);
+        client.vote(&bo, &id, &true);
+        id
+    });
+    assert_eq!(client.proposal(&first).status, Status::Passed);
+    assert_eq!(client.proposal(&second).status, Status::Passed);
+
+    env.ledger().set_timestamp(START + DAY);
+    env.set_auths(&[]);
+    client.execute(&first);
+    assert_eq!(client.proposal(&first).status, Status::Executed);
+    assert_eq!(client.member_weight(&ada), 0);
+    assert_eq!(client.member_weight(&bo), 1);
+    assert_eq!(client.total_weight(), 1);
+    assert_eq!(client.members(), vec![&env, bo.clone()]);
+
+    assert_eq!(refused(client.try_execute(&second)), Error::WouldLockOut);
+    // A refused execution leaves the proposal and membership alone.
+    assert_eq!(client.proposal(&second).status, Status::Passed);
+    assert_eq!(client.member_weight(&bo), 1);
+    assert_eq!(client.total_weight(), 1);
+    assert_eq!(client.members(), vec![&env, bo.clone()]);
+
+    // The member left can still vote to stop the change that would strand it.
+    env.mock_all_auths();
+    let stop = client.propose(&bo, &Action::Revoke(second), &memo(&env));
+    client.vote(&bo, &stop, &true);
+    assert_eq!(client.proposal(&stop).status, Status::Passed);
+
+    env.set_auths(&[]);
+    client.execute(&stop);
+    assert_eq!(client.proposal(&second).status, Status::Cancelled);
+    assert_eq!(refused(client.try_execute(&second)), Error::NotExecutable);
+    assert_eq!(client.member_weight(&bo), 1);
+    assert_eq!(client.total_weight(), 1);
+    assert_eq!(client.members(), vec![&env, bo]);
+}
+
 #[test]
 fn there_is_nothing_to_stop_once_a_proposal_has_been_carried_out() {
     let f = setup(strict());
