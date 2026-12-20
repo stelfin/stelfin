@@ -183,6 +183,7 @@ func Run(log *slog.Logger) error {
 			BotToken:      cfg.DiscordBotToken,
 			ApplicationID: cfg.DiscordApplicationID,
 			APIURL:        cfg.DiscordAPIURL,
+			Recipients:    db,
 		})
 		if err != nil {
 			return err

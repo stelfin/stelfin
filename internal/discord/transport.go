@@ -39,12 +39,16 @@ const (
 const (
 	interactionPing    = 1
 	interactionCommand = 2
+	// interactionAutocomplete is sent as a member types into an option marked
+	// autocomplete.
+	interactionAutocomplete = 4
 )
 
 // Interaction response types.
 const (
 	responsePong              = 1
 	responseMessage           = 4
+	responseAutocomplete      = 8
 	responseDeferredEphemeral = 5
 )
 
@@ -88,9 +92,29 @@ type Config struct {
 	APIURL string
 	// HTTPClient overrides the client used for outbound calls.
 	HTTPClient *http.Client
+	// Recipients answers autocomplete for saved recipients. Optional: without
+	// it every autocomplete is answered with no suggestions.
+	Recipients Recipients
 	// Now overrides the clock, for tests.
 	Now func() time.Time
 }
+
+// Recipients lists the names one member has saved.
+type Recipients interface {
+	// SavedRecipientNames returns the names ownerRef saved in the workspace
+	// that channel/spaceID belongs to, and nothing for an unknown space.
+	SavedRecipientNames(ctx context.Context, channel chat.Channel, spaceID, ownerRef string) ([]string, error)
+}
+
+const (
+	// maxChoices is the most suggestions Discord accepts in one response.
+	maxChoices = 25
+	// autocompleteTimeout keeps the lookup inside Discord's three seconds.
+	autocompleteTimeout = 2 * time.Second
+	// payCommand and payRecipientOption name the one option that is suggested.
+	payCommand         = "pay"
+	payRecipientOption = "to"
+)
 
 // Transport implements chat.Transport for Discord.
 type Transport struct {
@@ -100,6 +124,7 @@ type Transport struct {
 	apiURL        string
 	http          *http.Client
 	now           func() time.Time
+	recipients    Recipients
 }
 
 // New returns a Transport.
@@ -138,6 +163,7 @@ func New(cfg Config) (*Transport, error) {
 		apiURL:        strings.TrimSuffix(apiURL, "/"),
 		http:          client,
 		now:           now,
+		recipients:    cfg.Recipients,
 	}, nil
 }
 
@@ -206,6 +232,8 @@ type commandOption struct {
 	Name  string          `json:"name"`
 	Type  int             `json:"type"`
 	Value json.RawMessage `json:"value"`
+	// Focused marks the option an autocomplete interaction is typing into.
+	Focused bool `json:"focused"`
 }
 
 type guildMember struct {
@@ -242,8 +270,11 @@ func (d *Transport) Parse(body []byte) (chat.Delivery, error) {
 	case interactionCommand:
 		// fall through
 
+	case interactionAutocomplete:
+		return chat.Delivery{Ack: d.autocomplete(&in)}, nil
+
 	default:
-		// Components, autocomplete, modals. Nothing here handles them yet, and
+		// Components and modals. Nothing here handles them yet, and
 		// a deferred acknowledgement would leave the invoker watching a
 		// spinner that never resolves — so close the interaction instead.
 		return chat.Delivery{Ack: refusal("stelfin does not handle that yet.")}, nil
@@ -312,6 +343,79 @@ func (d *Transport) Parse(body []byte) (chat.Delivery, error) {
 	}, nil
 }
 
+// autocomplete answers a member typing into /pay's recipient with the names
+// they themselves have saved that start with what they have typed.
+//
+// Answered directly, in the response, with no deferral: an autocomplete has no
+// message to edit later, and Discord abandons it after three seconds. Every
+// failure — an unknown option, an unreadable body, a space with no workspace, a
+// failed lookup — is an empty list, because the alternative is an error shown
+// to someone mid-sentence for what is only a convenience. The names are those
+// of the invoking member and nobody else: the owner is derived from the signed
+// body, never from anything the member typed.
+func (d *Transport) autocomplete(in *interaction) chat.Ack {
+	resp := autocompleteResponse{Type: responseAutocomplete}
+	resp.Data.Choices = d.suggest(in)
+	body, err := json.Marshal(resp)
+	if err != nil {
+		body = []byte(`{"type":8,"data":{"choices":[]}}`)
+	}
+	return chat.Ack{Status: http.StatusOK, ContentType: "application/json", Body: body}
+}
+
+func (d *Transport) suggest(in *interaction) []choice {
+	none := []choice{}
+	if d.recipients == nil || in.Data == nil || in.Data.Name != payCommand {
+		return none
+	}
+	user := in.User
+	if in.Member != nil && in.Member.User != nil {
+		user = in.Member.User
+	}
+	if user == nil || user.ID == "" || user.Bot {
+		return none
+	}
+	spaceID := in.GuildID
+	if spaceID == "" {
+		spaceID = in.ChannelID
+	}
+
+	var typed string
+	found := false
+	for _, o := range in.Data.Options {
+		if o.Focused && o.Name == payRecipientOption {
+			if err := json.Unmarshal(o.Value, &typed); err != nil {
+				return none
+			}
+			found = true
+		}
+	}
+	if !found {
+		return none
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), autocompleteTimeout)
+	defer cancel()
+	owner := chat.Actor{Channel: chat.Discord, UserID: user.ID}.Ref()
+	names, err := d.recipients.SavedRecipientNames(ctx, chat.Discord, spaceID, owner)
+	if err != nil {
+		return none
+	}
+
+	prefix := strings.ToLower(strings.TrimSpace(typed))
+	out := none
+	for _, name := range names {
+		if !strings.HasPrefix(strings.ToLower(name), prefix) {
+			continue
+		}
+		out = append(out, choice{Name: name, Value: name})
+		if len(out) == maxChoices {
+			break
+		}
+	}
+	return out
+}
+
 // readOptions flattens command options, and reports the free-text argument
 // where there is one.
 //
@@ -375,6 +479,22 @@ type interactionResponse struct {
 type interactionResponseData struct {
 	Content string `json:"content,omitempty"`
 	Flags   int    `json:"flags,omitempty"`
+}
+
+// autocompleteResponse is the answer to an autocomplete. Its own type, because
+// an empty list must go out as [] rather than being omitted, and no other
+// response carries the field.
+type autocompleteResponse struct {
+	Type int `json:"type"`
+	Data struct {
+		Choices []choice `json:"choices"`
+	} `json:"data"`
+}
+
+// choice is one autocomplete suggestion.
+type choice struct {
+	Name  string `json:"name"`
+	Value string `json:"value"`
 }
 
 // ack renders an interaction response.
@@ -516,10 +636,11 @@ type applicationCommand struct {
 }
 
 type applicationCommandOption struct {
-	Name        string `json:"name"`
-	Description string `json:"description"`
-	Type        int    `json:"type"`
-	Required    bool   `json:"required"`
+	Name         string `json:"name"`
+	Description  string `json:"description"`
+	Type         int    `json:"type"`
+	Required     bool   `json:"required"`
+	Autocomplete bool   `json:"autocomplete,omitempty"`
 }
 
 // RegisterCommands publishes the command set.
@@ -540,10 +661,11 @@ func (d *Transport) RegisterCommands(ctx context.Context, cmds []chat.Command) e
 		}
 		for _, o := range c.Options {
 			entry.Options = append(entry.Options, applicationCommandOption{
-				Name:        o.Name,
-				Description: o.Description,
-				Type:        optionType(o.Type),
-				Required:    o.Required,
+				Name:         o.Name,
+				Description:  o.Description,
+				Type:         optionType(o.Type),
+				Required:     o.Required,
+				Autocomplete: o.Autocomplete && o.Type == chat.OptString,
 			})
 		}
 		out = append(out, entry)

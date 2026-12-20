@@ -793,3 +793,229 @@ func TestSendSplitsAReplyTooLongForOneMessage(t *testing.T) {
 		}
 	}
 }
+
+// fakeRecipients is an address book keyed by owner, as the store's is: asking
+// for one member's names must never surface another's.
+type fakeRecipients struct {
+	byOwner map[string][]string
+	err     error
+	asked   []string
+}
+
+func (f *fakeRecipients) SavedRecipientNames(
+	_ context.Context, _ chat.Channel, spaceID, ownerRef string,
+) ([]string, error) {
+	f.asked = append(f.asked, ownerRef)
+	if spaceID == "unregistered" {
+		return nil, nil
+	}
+	return f.byOwner[ownerRef], f.err
+}
+
+func autocompleteInteraction(command, option, typed, userID string) []byte {
+	body, _ := json.Marshal(map[string]any{
+		"id":         "ac-1",
+		"type":       interactionAutocomplete,
+		"token":      "interaction-token",
+		"guild_id":   "222222222222222222",
+		"channel_id": "333333333333333333",
+		"data": map[string]any{
+			"name": command,
+			"options": []map[string]any{
+				{"name": option, "type": optionTypeString, "value": typed, "focused": true},
+			},
+		},
+		"member": map[string]any{
+			"user": map[string]any{"id": userID, "username": "ada"},
+		},
+	})
+	return body
+}
+
+func autocompleteTransport(t *testing.T, r Recipients) *Transport {
+	t.Helper()
+	s := newSigner(t)
+	api := newStubAPI(t)
+	tr, err := New(Config{
+		PublicKey: hex.EncodeToString(s.public), BotToken: testBotToken,
+		ApplicationID: testAppID, APIURL: api.server.URL, HTTPClient: api.server.Client(),
+		Now: s.now, Recipients: r,
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	return tr
+}
+
+// suggestions parses a delivery and returns the choice values, failing unless
+// it is a direct autocomplete response that queued no work.
+func suggestions(t *testing.T, tr *Transport, body []byte) []string {
+	t.Helper()
+	d, err := tr.Parse(body)
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	if len(d.Messages) != 0 {
+		t.Fatalf("autocomplete queued %d messages; it has nothing to run", len(d.Messages))
+	}
+	var resp struct {
+		Type int `json:"type"`
+		Data struct {
+			Choices []struct{ Name, Value string } `json:"choices"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(d.Ack.Body, &resp); err != nil {
+		t.Fatalf("decode ack: %v", err)
+	}
+	if resp.Type != responseAutocomplete {
+		t.Fatalf("response type = %d, want %d (a direct autocomplete result, not a deferral)",
+			resp.Type, responseAutocomplete)
+	}
+	if !strings.Contains(string(d.Ack.Body), `"choices":[`) {
+		t.Fatalf("choices must be present as a list, even when empty: %s", d.Ack.Body)
+	}
+	out := []string{}
+	for _, c := range resp.Data.Choices {
+		if c.Name != c.Value {
+			t.Errorf("choice %q has value %q; label and value are the saved name", c.Name, c.Value)
+		}
+		out = append(out, c.Value)
+	}
+	return out
+}
+
+func TestAutocompleteOffersOnlyTheInvokersOwnNames(t *testing.T) {
+	book := &fakeRecipients{byOwner: map[string][]string{
+		"discord:1": {"mum", "landlord"},
+		"discord:2": {"mallory", "mum-of-b"},
+	}}
+	tr := autocompleteTransport(t, book)
+
+	got := suggestions(t, tr, autocompleteInteraction("pay", "to", "", "1"))
+	if strings.Join(got, ",") != "mum,landlord" {
+		t.Errorf("member 1 got %v", got)
+	}
+	for _, name := range suggestions(t, tr, autocompleteInteraction("pay", "to", "m", "1")) {
+		if name == "mallory" || name == "mum-of-b" {
+			t.Errorf("member 1 was offered member 2's name %q", name)
+		}
+	}
+	for _, owner := range book.asked {
+		if owner != "discord:1" {
+			t.Errorf("looked up %q; only the invoker's names may be read", owner)
+		}
+	}
+}
+
+func TestAutocompleteMatchesByPrefix(t *testing.T) {
+	tr := autocompleteTransport(t, &fakeRecipients{byOwner: map[string][]string{
+		"discord:1": {"Mum", "mumbai office", "grandmum", "landlord"},
+	}})
+	got := suggestions(t, tr, autocompleteInteraction("pay", "to", "mum", "1"))
+	if strings.Join(got, ",") != "Mum,mumbai office" {
+		t.Errorf("prefix \"mum\" gave %v, want the case-insensitive prefix matches only", got)
+	}
+	if got := suggestions(t, tr, autocompleteInteraction("pay", "to", "zzz", "1")); len(got) != 0 {
+		t.Errorf("no match gave %v", got)
+	}
+}
+
+func TestAutocompleteStopsAtTwentyFiveChoices(t *testing.T) {
+	var names []string
+	for i := range 40 {
+		names = append(names, fmt.Sprintf("payee %02d", i))
+	}
+	tr := autocompleteTransport(t, &fakeRecipients{byOwner: map[string][]string{"discord:1": names}})
+	if got := suggestions(t, tr, autocompleteInteraction("pay", "to", "payee", "1")); len(got) != 25 {
+		t.Errorf("got %d choices, want Discord's limit of 25", len(got))
+	}
+}
+
+func TestAutocompleteAnswersEmptyForAnythingElse(t *testing.T) {
+	book := &fakeRecipients{
+		byOwner: map[string][]string{"discord:1": {"mum"}},
+	}
+	tr := autocompleteTransport(t, book)
+
+	cases := map[string][]byte{
+		"unknown option":      autocompleteInteraction("pay", "amount", "m", "1"),
+		"unknown command":     autocompleteInteraction("balance", "to", "m", "1"),
+		"member with nothing": autocompleteInteraction("pay", "to", "", "99"),
+	}
+	for name, body := range cases {
+		if got := suggestions(t, tr, body); len(got) != 0 {
+			t.Errorf("%s: got %v, want an empty list", name, got)
+		}
+	}
+
+	unregistered := autocompleteInteraction("pay", "to", "m", "1")
+	unregistered = bytes.Replace(unregistered, []byte("222222222222222222"), []byte("unregistered"), 1)
+	if got := suggestions(t, tr, unregistered); len(got) != 0 {
+		t.Errorf("unregistered space: got %v", got)
+	}
+
+	failing := autocompleteTransport(t, &fakeRecipients{err: errors.New("db down")})
+	if got := suggestions(t, failing, autocompleteInteraction("pay", "to", "", "1")); len(got) != 0 {
+		t.Errorf("failed lookup: got %v", got)
+	}
+	if got := suggestions(t, autocompleteTransport(t, nil), autocompleteInteraction("pay", "to", "", "1")); len(got) != 0 {
+		t.Errorf("no address book: got %v", got)
+	}
+}
+
+func TestAutocompleteRespondsDirectlyNotDeferred(t *testing.T) {
+	tr := autocompleteTransport(t, &fakeRecipients{byOwner: map[string][]string{"discord:1": {"mum"}}})
+	d, err := tr.Parse(autocompleteInteraction("pay", "to", "m", "1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var resp struct{ Type int }
+	_ = json.Unmarshal(d.Ack.Body, &resp)
+	if resp.Type == responseDeferredEphemeral || resp.Type != responseAutocomplete {
+		t.Errorf("type = %d; autocomplete has no message to edit later and must answer in the response", resp.Type)
+	}
+	if len(d.Messages) != 0 {
+		t.Error("autocomplete must not enter the command pipeline")
+	}
+}
+
+func TestComponentsAndModalsAreStillRefused(t *testing.T) {
+	tr := autocompleteTransport(t, nil)
+	for _, typ := range []int{3, 5} {
+		body, _ := json.Marshal(map[string]any{"id": "x", "type": typ})
+		d, err := tr.Parse(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(d.Ack.Body), "stelfin does not handle that yet.") {
+			t.Errorf("type %d: %s", typ, d.Ack.Body)
+		}
+	}
+}
+
+func TestRegisterCommandsMarksAutocompleteOptions(t *testing.T) {
+	api := newStubAPI(t)
+	tr := newTransport(t, newSigner(t), api)
+	err := tr.RegisterCommands(context.Background(), []chat.Command{{
+		Name: "pay", Description: "pay", MinRole: chat.RoleProposer,
+		Options: []chat.Option{
+			{Name: "amount", Description: "how much", Type: chat.OptString, Required: true},
+			{Name: "to", Description: "who", Type: chat.OptString, Required: true, Autocomplete: true},
+		},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var registered []struct {
+		Options []map[string]any `json:"options"`
+	}
+	if err := json.Unmarshal(api.recorded()[0].Body, &registered); err != nil {
+		t.Fatal(err)
+	}
+	for _, o := range registered[0].Options {
+		want := o["name"] == "to"
+		if got, _ := o["autocomplete"].(bool); got != want {
+			t.Errorf("option %v autocomplete = %v, want %v", o["name"], got, want)
+		}
+	}
+}

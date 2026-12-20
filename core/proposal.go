@@ -601,7 +601,10 @@ func (s *Service) proposalCommands() []*command {
 	number := []chat.Option{{Name: "id", Description: "The proposal number", Type: chat.OptString}}
 	payment := []chat.Option{
 		{Name: "amount", Description: "How much", Type: chat.OptString, Required: true},
-		{Name: "to", Description: "The G… account to pay", Type: chat.OptString, Required: true},
+		{
+			Name: "to", Description: "The G… account to pay, or a name you saved", Type: chat.OptString,
+			Required: true, Autocomplete: true,
+		},
 		{Name: "memo", Description: "A note that goes on chain", Type: chat.OptString},
 		{Name: "treasury", Description: "Which treasury, if there are several", Type: chat.OptString},
 	}

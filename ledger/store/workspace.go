@@ -211,6 +211,31 @@ func (s *Store) Beneficiaries(ctx context.Context, org ledger.OrgID, ownerRef st
 	return out, rows.Err()
 }
 
+// SavedRecipientNames lists the names one member has saved, for the workspace
+// a chat space belongs to.
+//
+// It exists for suggestions typed into a chat client, which arrive knowing a
+// space and a speaker and nothing else. A space with no workspace behind it
+// yields nothing rather than an error: there is nobody there to suggest to.
+// Only names come back, never addresses.
+func (s *Store) SavedRecipientNames(
+	ctx context.Context, channel chat.Channel, spaceID, ownerRef string,
+) ([]string, error) {
+	org, registered, err := s.OrgForSpace(ctx, channel, spaceID)
+	if err != nil || !registered {
+		return nil, err
+	}
+	list, err := s.Beneficiaries(ctx, org.ID, ownerRef)
+	if err != nil {
+		return nil, err
+	}
+	names := make([]string, 0, len(list))
+	for _, b := range list {
+		names = append(names, b.Label)
+	}
+	return names, nil
+}
+
 // ForgetBeneficiary removes a saved recipient.
 func (s *Store) ForgetBeneficiary(ctx context.Context, org ledger.OrgID, ownerRef, label string) error {
 	tag, err := s.pool.Exec(ctx, `

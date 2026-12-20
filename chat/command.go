@@ -61,6 +61,10 @@ type Option struct {
 	Description string
 	Type        OptionType
 	Required    bool
+	// Autocomplete marks an option a platform may offer suggestions for as the
+	// member types. Discord only; elsewhere it is ignored. Suggestions are the
+	// transport's to fill, and never a substitute for validating what arrives.
+	Autocomplete bool
 }
 
 // Command is declared once and registered with every transport at startup.
