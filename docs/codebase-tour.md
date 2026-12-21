@@ -279,16 +279,19 @@ that already exist rather than repeating them.
   [`docs/architecture.md`](architecture.md) for the seams and the data model,
   then [`docs/running-locally.md`](running-locally.md) to run it, and look at
   the "Project layout" table in the [README](../README.md#project-layout) to
-  find the package you want. `make check` is the gate: `gofmt`, `go vet`, and
-  the whole test suite.
-- **Contracts (Rust/Soroban)** — start in [`contracts/`](../contracts)
-  (`connector-registry`, `dao-treasury`, `treasuryabi`), with
-  `contracts/deployments.json` recording what is on chain. The README's
-  [Contracts](../README.md#contracts) section explains the three contracts and
+  find the package you want. `make check` is the gate: `gofumpt` (via
+  `make fmt`), `go vet`, the Go test suite and `test-js`.
+- **Contracts (Rust/Soroban)** — start in [`contracts/`](../contracts), which
+  holds the two contracts, `dao-treasury` and `connector-registry`, and
+  `treasuryabi`, a Go package that carries their ABI (it is not a contract);
+  `contracts/deployments.json` records what is on chain. The README's
+  [Contracts](../README.md#contracts) section explains the two contracts and
   what each one owns.
-- **Web pages** — `web/static/` is plain browser JavaScript with no build step
-  and a test per page (`confirm.js`, `describe.js` and their `*.test.js`
-  neighbours, run under Node). `web/embed.go` embeds the directory, and the
+- **Web pages** — `web/static/` is plain browser JavaScript with no build step.
+  The tests beside it run under Node, but not every page script has one of its
+  own: `describe.js` has `describe.test.js` and `confirm.js` has no
+  `confirm.test.js`. `pages.test.js` pins which scripts each page loads.
+  `web/embed.go` embeds the directory, and the
   route table in `api/server.go` lists every page the server serves.
 - **Marketing** — [`marketing/`](../marketing) is a separate Next.js app with
   its own [README](../marketing/README.md); it is deployed independently and is
