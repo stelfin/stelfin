@@ -57,7 +57,7 @@ Package layout:
 | `internal/pgtest` | embedded Postgres harness for tests |
 | `cmd/stelfind` | production server entrypoint, configured through the environment |
 | `cmd/stelfin-dev` | local development server: embedded Postgres, `.env`, testnet defaults |
-| `cmd/stelfinctl` | operator CLI: list, suspend, and resume workspaces |
+| `cmd/stelfinctl` | operator CLI: list, suspend, and resume workspaces; show ingestion cursors |
 | `core/` | orchestration: org resolution, role checks, command dispatch, treasuries/proposals, free-text fallback |
 | `api/` | HTTP only: webhooks, the signing endpoints, the token types |
 | `api/intent`, `api/decoder` | tokenizer, verifier, normalizer, resolver; the Claude decoder |

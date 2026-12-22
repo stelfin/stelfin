@@ -252,7 +252,7 @@ rather than an error.
 | `internal/app`      | Wires everything above together and runs it.                |
 | `cmd/stelfind`      | Server entrypoint, configured through the environment.      |
 | `cmd/stelfin-dev`   | The same server for a laptop: embedded Postgres, `.env`.    |
-| `cmd/stelfinctl`    | The operator's tool: list workspaces, suspend or resume one. |
+| `cmd/stelfinctl`    | The operator's tool: list workspaces, suspend or resume one, show ingestion cursors. |
 | `connector/`        | The connector model and guard (`egress`, `mcpclient`, `sheets`, `webhook`). |
 | `mcp/`              | stelfin as an MCP server at `POST /mcp`: read, and a tier that can only draft. |
 | `e2e/`              | The whole flow against live testnet (`make e2e`).           |

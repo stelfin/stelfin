@@ -95,6 +95,7 @@ by position in that order when it has no headings.
 ```bash
 STELFIN_DATABASE_URL=… go run ./cmd/stelfinctl orgs
 STELFIN_DATABASE_URL=… go run ./cmd/stelfinctl suspend 7     # and: resume 7
+STELFIN_DATABASE_URL=… go run ./cmd/stelfinctl ingestion   # how far each stream has read
 ```
 
 Or, without a restart: set `STELFIN_READONLY_FILE=/run/stelfin/readonly`, and

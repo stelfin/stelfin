@@ -41,6 +41,12 @@ const (
 
 	minBackoff = 1 * time.Second
 	maxBackoff = 2 * time.Minute
+
+	// A source that keeps failing is warned about again once it has failed for
+	// stillFailingAfter, and every stillFailingEvery from then on, so that an
+	// outage of hours does not read like one of seconds.
+	stillFailingAfter = 5 * time.Minute
+	stillFailingEvery = 30 * time.Minute
 )
 
 // Config describes an ingester.
@@ -70,6 +76,10 @@ type Ingester struct {
 	pageSize     uint
 	pollInterval time.Duration
 	log          *slog.Logger
+
+	// now and wait are the clock, replaced by tests.
+	now  func() time.Time
+	wait func(context.Context, time.Duration) error
 
 	// external is the counterparty account for each org, memoised.
 	//
@@ -103,6 +113,7 @@ func New(s *store.Store, pool *pgxpool.Pool, cfg Config) (*Ingester, error) {
 	return &Ingester{
 		store: s, pool: pool,
 		pageSize: pageSize, pollInterval: poll, log: log,
+		now: time.Now, wait: sleep,
 		external: make(map[ledger.OrgID]ledger.AccountID),
 	}, nil
 }
@@ -148,22 +159,32 @@ func (i *Ingester) externalFor(ctx context.Context, org ledger.OrgID) (ledger.Ac
 // exactly like one that was working, and the first sign of it was a balance
 // that did not move. A failure is now logged when it begins and when what is
 // failing changes, and so is the recovery; not on every attempt, which would
-// bury the one line that matters under a copy of itself per backoff.
+// bury the one line that matters under a copy of itself per backoff. One that
+// goes on failing is warned about again, at intervals, with how long it has been.
 func (i *Ingester) Run(ctx context.Context, src Source) error {
 	backoff := minBackoff
 	var failing string
+	var since, remindAt time.Time
 	for {
 		n, err := i.Once(ctx, src)
 		switch {
 		case ctx.Err() != nil:
 			return ctx.Err()
 		case err != nil:
+			now := i.now()
+			if failing == "" {
+				since, remindAt = now, now.Add(stillFailingAfter)
+			} else if !now.Before(remindAt) {
+				i.log.Warn("ingestion is still failing to read its source",
+					"source", src.Name(), "for", now.Sub(since).Round(time.Second), "error", err)
+				remindAt = now.Add(stillFailingEvery)
+			}
 			if msg := err.Error(); msg != failing {
 				i.log.Error("ingestion cannot read its source; it will keep trying",
 					"source", src.Name(), "error", err)
 				failing = msg
 			}
-			if sleepErr := sleep(ctx, jitter(backoff)); sleepErr != nil {
+			if sleepErr := i.wait(ctx, jitter(backoff)); sleepErr != nil {
 				return sleepErr
 			}
 			backoff = min(backoff*2, maxBackoff)
@@ -178,7 +199,7 @@ func (i *Ingester) Run(ctx context.Context, src Source) error {
 		// A short page means we have caught up with the chain; anything else
 		// means there is more waiting and we should not pause.
 		if uint(n) < i.pageSize {
-			if err := sleep(ctx, i.pollInterval); err != nil {
+			if err := i.wait(ctx, i.pollInterval); err != nil {
 				return err
 			}
 		}
