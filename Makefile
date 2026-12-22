@@ -17,6 +17,7 @@ FUZZTIME ?= 30s
 # v0.11.0 rather than the newest: v0.12.0 requires Go 1.26, which is ahead of
 # this module, so on a toolchain pinned to 1.25 it cannot run at all.
 GOFUMPT  ?= mvdan.cc/gofumpt@v0.11.0
+ACTIONLINT ?= github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
 
 # The Rust contracts are deliberately not in `check`. They need a toolchain the
 # Go work does not, and a first build takes ten minutes — putting them here
@@ -24,6 +25,15 @@ GOFUMPT  ?= mvdan.cc/gofumpt@v0.11.0
 # `make test-contracts` when the contracts change; CI runs both.
 .PHONY: check
 check: fmt vet test test-js ## Format, vet and test everything
+
+.PHONY: lint-actions
+lint-actions: ## Check GitHub Actions workflows with the pinned actionlint release
+	@if command -v shellcheck >/dev/null 2>&1; then \
+		$(GO) run $(ACTIONLINT); \
+	else \
+		echo "shellcheck is not installed; running actionlint without shell checks"; \
+		$(GO) run $(ACTIONLINT) -shellcheck=; \
+	fi
 
 .PHONY: fmt
 fmt: ## Report files that gofumpt would change
