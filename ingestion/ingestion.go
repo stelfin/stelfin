@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"log/slog"
 	"math/rand"
+	"strings"
 	"sync"
 	"time"
 
@@ -297,6 +298,10 @@ func (i *Ingester) applyMovement(
 			OccurredAt:     record.OccurredAt,
 			Postings:       e.postings,
 		}
+		req.Counterparty, err = i.counterpartyOf(ctx, record, movement, e, fromTracked)
+		if err != nil {
+			return err
+		}
 		_, err = i.store.Post(ctx, req)
 		if errors.Is(err, ledger.ErrInsufficientFunds) && fromTracked && e.org == from.Org {
 			// The network let this account pay, so it had the money. What is
@@ -310,6 +315,46 @@ func (i *Ingester) applyMovement(
 		}
 	}
 	return nil
+}
+
+// counterpartyOf is what one org's books keep about the other end of a
+// movement, or nil when that end is not outside.
+//
+// An address this deployment watches is kept only when it is another
+// workspace's treasury. The org's own are already named by their account, and
+// somebody's wallet is theirs to publish.
+func (i *Ingester) counterpartyOf(
+	ctx context.Context, record Record, movement Movement, e entry, fromTracked bool,
+) (*ledger.Counterparty, error) {
+	other := movement.From
+	if fromTracked && (e.kind == ledger.TxWithdrawal || e.kind == ledger.TxSend) {
+		other = movement.To
+	}
+	if other == "" {
+		other = movement.Counterparty
+	}
+	if other == "" || e.kind == ledger.TxSend {
+		return nil, nil
+	}
+	watched, ok, err := i.store.TrackedAddress(ctx, other)
+	if err != nil {
+		return nil, err
+	}
+	if ok && (watched.Org == e.org || watched.Role != store.RoleTreasury) {
+		return nil, nil
+	}
+	return &ledger.Counterparty{
+		Address:  other,
+		MemoType: record.MemoType,
+		Memo:     storable(record.Memo),
+	}, nil
+}
+
+// storable makes a memo something the database accepts. A text memo is
+// whatever bytes its sender chose, and one the database refused would hold the
+// cursor where it is for good.
+func storable(memo string) string {
+	return strings.ReplaceAll(strings.ToValidUTF8(memo, "\uFFFD"), "\x00", "")
 }
 
 // open books the money an account has just been seen to spend and was never

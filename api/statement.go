@@ -127,6 +127,7 @@ func (s *Service) isAdmin(ctx context.Context, scope Scope) (bool, error) {
 var statementColumns = []string{
 	"date_utc", "asset", "asset_issuer", "what", "money_in", "money_out",
 	"balance", "counterparty", "proposal", "transaction_hash",
+	"counterparty_address", "memo",
 }
 
 // WriteStatementCSV writes a statement as CSV.
@@ -146,7 +147,7 @@ func WriteStatementCSV(w io.Writer, st store.Statement) error {
 	until := st.Until.UTC().Format(time.RFC3339)
 	for _, a := range st.Assets {
 		if err := out.Write([]string{
-			from, a.Code, a.Issuer, "opening balance", "", "", a.Opening.String(), "", "", "",
+			from, a.Code, a.Issuer, "opening balance", "", "", a.Opening.String(), "", "", "", "", "",
 		}); err != nil {
 			return err
 		}
@@ -169,13 +170,13 @@ func WriteStatementCSV(w io.Writer, st store.Statement) error {
 			if err := out.Write([]string{
 				l.OccurredAt.UTC().Format(time.RFC3339), a.Code, a.Issuer, movementWords(l.Kind),
 				in, outgoing, l.Balance.String(), spreadsheetSafe(l.Counterparty),
-				proposal, l.ExternalRef,
+				proposal, l.ExternalRef, l.CounterpartyAddress, spreadsheetSafe(l.Memo),
 			}); err != nil {
 				return err
 			}
 		}
 		if err := out.Write([]string{
-			until, a.Code, a.Issuer, "closing balance", "", "", a.Closing.String(), "", "", "",
+			until, a.Code, a.Issuer, "closing balance", "", "", a.Closing.String(), "", "", "", "", "",
 		}); err != nil {
 			return err
 		}

@@ -231,3 +231,38 @@ func TestAStatementTooLongIsRefusedNotTruncated(t *testing.T) {
 		t.Errorf("four lines over a limit of three: %v", err)
 	}
 }
+
+// The outside address and memo reach the line, and a movement with neither
+// still makes a statement.
+func TestAStatementCarriesTheOutsideAddressAndMemo(t *testing.T) {
+	f := newStatementFixture(t, "statement-counterparty")
+	ctx := context.Background()
+	f.move(t, ledger.TxDeposit, november, randomHash(t),
+		f.tn.external, f.account, f.tn.usdc, money.MustParse("1"))
+
+	payer := keypair.MustRandom().Address()
+	req := ledger.PostRequest{
+		Org: f.tn.org.ID, IdempotencyKey: "statement-counterparty", Kind: ledger.TxDeposit,
+		ExternalRef: randomHash(t), OccurredAt: november.Add(time.Hour),
+		Counterparty: &ledger.Counterparty{Address: payer, MemoType: "text", Memo: "invoice 42"},
+		Postings: []ledger.Posting{
+			{Account: f.tn.external, Asset: f.tn.usdc, Amount: -money.MustParse("2")},
+			{Account: f.account, Asset: f.tn.usdc, Amount: money.MustParse("2")},
+		},
+	}
+	first, err := f.s.Ledger().Post(ctx, req)
+	must(t, err, "post")
+	again, err := f.s.Ledger().Post(ctx, req)
+	must(t, err, "replay")
+	if first != again {
+		t.Errorf("replay posted %d, then %d", first, again)
+	}
+
+	st, err := f.s.Statement(ctx, f.tn.org.ID, f.treasury.ID, november, november.AddDate(0, 1, 0))
+	must(t, err, "statement")
+	lines := st.Assets[0].Lines
+	if len(lines) != 2 || lines[0].CounterpartyAddress != "" || lines[0].Memo != "" ||
+		lines[1].CounterpartyAddress != payer || lines[1].Memo != "invoice 42" {
+		t.Errorf("lines = %+v", lines)
+	}
+}

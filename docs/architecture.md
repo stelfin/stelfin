@@ -365,11 +365,10 @@ built.
   posted once.
 - **Spend ceilings do not bound contract calls.** Stated where calls are turned
   on and in every `/invoke` reply.
-- **A statement names who a movement was with, not their address.** The books
-  record which account a payment moved between: a member, another treasury, the
-  network fee, or "outside this workspace". The outside address and the memo
-  are not in them. Every line carries the transaction hash, and the network has
-  both. What a treasury held before it was linked is one opening line, "held
+- **Older statement lines have no outside address or memo.** Lines booked from
+  classic operations carry both, and token transfer events the address only.
+  Movements booked before these were recorded name their counterparty in words;
+  the transaction hash is on every line, and the network has the rest. What a treasury held before it was linked is one opening line, "held
   before these books began", not the history behind it.
 - **A statement link is short-lived rather than single-use.** It lasts 15
   minutes, and on every fetch the server checks that the admin who asked for it

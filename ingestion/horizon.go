@@ -51,6 +51,8 @@ func (s *OperationsSource) Fetch(_ context.Context, cursor string, limit uint) (
 		// Failed transactions moved no money. Including them would post entries
 		// for value that never changed hands.
 		IncludeFailed: false,
+		// The memo belongs to the transaction, not the operation.
+		Join: "transactions",
 	})
 	if err != nil {
 		return nil, fmt.Errorf("ingestion: fetch operations after %q: %w", cursor, err)
@@ -82,6 +84,9 @@ func recordOf(op operations.Operation) (Record, error) {
 	}
 	if !op.IsTransactionSuccessful() {
 		return base, nil
+	}
+	if t := op.GetBase().Transaction; t != nil && t.MemoType != "none" {
+		base.MemoType, base.Memo = t.MemoType, t.Memo
 	}
 
 	switch o := op.(type) {
@@ -170,12 +175,12 @@ func pathMovements(
 	// is exactly what happened: one asset left, another arrived.
 	return []Movement{
 		{
-			From: p.From, To: "",
+			From: p.From, To: "", Counterparty: p.To,
 			AssetType: sourceType, AssetCode: sourceCode, AssetIssuer: sourceIssuer,
 			Amount: sent,
 		},
 		{
-			From: "", To: p.To,
+			From: "", To: p.To, Counterparty: p.From,
 			AssetType: p.Asset.Type, AssetCode: p.Asset.Code, AssetIssuer: p.Asset.Issuer,
 			Amount: received,
 		},
