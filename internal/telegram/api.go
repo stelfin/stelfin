@@ -51,23 +51,32 @@ type envelope struct {
 // also why no error from this function may carry the URL: the path *is* the
 // credential. Errors name the method instead.
 func (t *Transport) call(ctx context.Context, method string, req, out any) error {
+	return t.callWith(ctx, t.http, callTimeout, method, req, out)
+}
+
+func (t *Transport) callWith(
+	ctx context.Context, client *http.Client, timeout time.Duration, method string, req, out any,
+) error {
 	body, err := json.Marshal(req)
 	if err != nil {
 		return fmt.Errorf("telegram: encode %s: %w", method, err)
 	}
 
-	ctx, cancel := context.WithTimeout(ctx, callTimeout)
+	reqCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
 	url := t.apiURL + "/bot" + t.token + "/" + method
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
+	httpReq, err := http.NewRequestWithContext(reqCtx, http.MethodPost, url, bytes.NewReader(body))
 	if err != nil {
 		return fmt.Errorf("telegram: build %s request: %w", method, err)
 	}
 	httpReq.Header.Set("Content-Type", "application/json")
 
-	resp, err := t.http.Do(httpReq)
+	resp, err := client.Do(httpReq)
 	if err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		// net/http puts the request URL in its error string, and that URL
 		// carries the bot token. Report the method instead.
 		return fmt.Errorf("telegram: %s: request failed", method)

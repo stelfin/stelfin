@@ -105,6 +105,11 @@ type Config struct {
 	// so this is held to https unless it is this machine — the same bar as the
 	// base URL, for the same reason.
 	TelegramAPIURL string
+	// TelegramPoll switches the Telegram transport from webhooks to getUpdates
+	// long polling so a contributor can try a throwaway bot locally without a
+	// tunnel. Development aid only: refused on the public network and refused
+	// whenever STELFIN_BASE_URL configures a webhook URL.
+	TelegramPoll bool
 
 	// DiscordPublicKey, DiscordBotToken and DiscordApplicationID configure the
 	// Discord transport. Optional, and required together.
@@ -322,6 +327,14 @@ func Load() (*Config, error) {
 		return nil, errors.New("config: STELFIN_READONLY must be true or false")
 	}
 
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("STELFIN_TELEGRAM_POLL"))) {
+	case "", "0", "false", "off", "no":
+	case "1", "true", "on", "yes":
+		c.TelegramPoll = true
+	default:
+		return nil, errors.New("config: STELFIN_TELEGRAM_POLL must be true or false")
+	}
+
 	switch strings.ToLower(opt("STELFIN_NETWORK", "testnet")) {
 	case "testnet":
 		c.NetworkPassphrase = network.TestNetworkPassphrase
@@ -354,7 +367,21 @@ func (c *Config) validate() error {
 			"config: STELFIN_CONFIRM_TOKEN_SECRET is %d bytes, want at least 32 — "+
 				"this signs the links that authorise payments", len(c.ConfirmTokenSecret))
 	}
-	if (c.TelegramBotToken == "") != (c.TelegramWebhookSecret == "") {
+	if c.TelegramPoll {
+		if c.IsMainnet() {
+			return errors.New(
+				"config: STELFIN_TELEGRAM_POLL is a local development aid and is refused on the public network")
+		}
+		if c.TelegramBotToken == "" {
+			return errors.New(
+				"config: STELFIN_TELEGRAM_POLL requires STELFIN_TELEGRAM_BOT_TOKEN")
+		}
+		if hasWebhookBaseURL(c.BaseURL) {
+			return errors.New(
+				"config: STELFIN_TELEGRAM_POLL cannot be used with an https STELFIN_BASE_URL " +
+					"(webhook mode) — Telegram does not allow getUpdates while a webhook is configured")
+		}
+	} else if (c.TelegramBotToken == "") != (c.TelegramWebhookSecret == "") {
 		return errors.New(
 			"config: STELFIN_TELEGRAM_BOT_TOKEN and STELFIN_TELEGRAM_WEBHOOK_SECRET " +
 				"must be set together — a bot with no webhook secret cannot " +
@@ -556,6 +583,13 @@ func secureOrLocal(raw string) bool {
 	return false
 }
 
+// hasWebhookBaseURL reports whether baseURL is a public https origin that
+// configures a Telegram webhook URL. Mirrors internal/app's telegramWebhookURL.
+func hasWebhookBaseURL(raw string) bool {
+	u, err := url.Parse(raw)
+	return err == nil && u.Scheme == "https" && u.Host != ""
+}
+
 // telegramMinSecretLength mirrors telegram.MinSecretLength. Duplicated rather
 // than imported so this package keeps depending on nothing but the SDK: config
 // is loaded before any transport is constructed, and a validation failure here
@@ -595,6 +629,7 @@ func (c *Config) Redacted() map[string]any {
 		"soroban_rpc":    c.HasSoroban(),
 		"asset":          c.AssetCode + ":" + c.AssetIssuer,
 		"telegram":       c.HasTelegram(),
+		"telegram_poll":  c.TelegramPoll,
 		"discord":        c.HasDiscord(),
 		"web_auth":       c.HasWebAuth(),
 		"decoder_effort": c.DecoderEffort,

@@ -262,6 +262,16 @@ func (s *Server) handleReady(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusOK)
 }
 
+// HandleInbound runs one already-parsed inbound message through the same
+// handler and reply path used by webhooks, bounded by inboundTimeout.
+// Used by local-development transports (such as Telegram long polling) that
+// pull updates directly rather than receiving HTTP webhooks.
+func (s *Server) HandleInbound(ctx context.Context, channel chat.Channel, m chat.Inbound) {
+	msgCtx, cancel := context.WithTimeout(ctx, inboundTimeout)
+	defer cancel()
+	s.handleInbound(msgCtx, channel, m)
+}
+
 // handleInbound runs one message through the handler and makes sure the person
 // who sent it is not left with nothing.
 //

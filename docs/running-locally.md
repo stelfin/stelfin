@@ -106,6 +106,32 @@ deployment. It takes effect on the next message. To stop everything at once, set
 
 ## Connect a real Telegram bot
 
+### Local development without a tunnel (long polling)
+
+For local development with your own throwaway bot, you can opt into Telegram's
+`getUpdates` long polling instead of setting up a public https tunnel:
+
+1. Create a throwaway bot with [@BotFather](https://t.me/BotFather) and copy its token.
+   Leave **group privacy on**.
+2. In `.env` (keeping the default `STELFIN_BASE_URL=http://localhost:8080`):
+
+   ```bash
+   STELFIN_TELEGRAM_BOT_TOKEN=<token>
+   STELFIN_TELEGRAM_POLL=true
+   ```
+
+3. `make dev`. At start stelfin clears any webhook on that bot (`deleteWebhook`),
+   pulls updates with `getUpdates`, and feeds each update through the same
+   parsing and command pipeline as webhooks.
+
+**Development aid only.** `STELFIN_TELEGRAM_POLL=true` is refused on the public
+network (`STELFIN_NETWORK=public`) and refused whenever `STELFIN_BASE_URL` is
+an `https://` URL (webhook mode). Do not share a bot token between a polling
+laptop and a deployed webhook server — calling `deleteWebhook` clears the
+deployment's webhook.
+
+### With a webhook (staging or tunnel)
+
 A webhook needs a public https URL, so this needs a tunnel to your machine.
 
 1. Create a bot with [@BotFather](https://t.me/BotFather) and copy its token.
