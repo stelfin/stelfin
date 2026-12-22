@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stellar/go-stellar-sdk/keypair"
 
@@ -493,7 +494,7 @@ func TestProposalsLists(t *testing.T) {
 		t.Fatalf("proposals: %v", err)
 	}
 	body := h.out.only(t).Text
-	if !strings.Contains(body, "payment") || !strings.Contains(body, "open") {
+	if !strings.Contains(body, "payment · 10.00 USDC · open") {
 		t.Errorf("listing does not describe the proposal:\n%s", body)
 	}
 }
@@ -525,5 +526,36 @@ func TestAFailedCommandIsNotSilence(t *testing.T) {
 		if strings.Contains(body, leak) {
 			t.Errorf("reply leaks %q from the internal error:\n%s", leak, body)
 		}
+	}
+}
+
+func TestProposalsNamesTheTreasuryWhenThereAreSeveral(t *testing.T) {
+	h := newHarness(t, true)
+	org, first := proposerIn(t, h, "-420013")
+	second, err := h.store.LinkTreasury(context.Background(), store.LinkTreasuryParams{
+		Org: org.ID, Kind: store.TreasuryClassic,
+		Address: keypair.MustRandom().Address(), Label: "grants",
+		Low: 1, Medium: 1, High: 1,
+	})
+	if err != nil {
+		t.Fatalf("link treasury: %v", err)
+	}
+	// One that moves none of the deployment's asset, as a trustline does.
+	if _, err := h.store.CreateProposal(context.Background(), store.CreateProposalParams{
+		Org: org.ID, Treasury: second.ID, Kind: "trustline",
+		XDR: "AAAAtrust", Hash: fmt.Sprintf("%064x", 420013), SourceSeq: 1,
+		Description: "trust", Digest: make([]byte, 32),
+		CreatedBy: grantRole(t, h, org, "43", chat.RoleProposer), ExpiresAt: time.Now().Add(time.Hour),
+	}); err != nil {
+		t.Fatalf("create proposal: %v", err)
+	}
+	h.out = &fakeReplier{}
+
+	if err := h.handle(t, message("-420013", "proposals", "")); err != nil {
+		t.Fatalf("proposals: %v", err)
+	}
+	body := h.out.only(t).Text
+	if !strings.Contains(body, "trustline · grants · open") {
+		t.Errorf("listing should name the treasury and no amount (not %s):\n%s", first.Label, body)
 	}
 }

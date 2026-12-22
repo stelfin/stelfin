@@ -390,7 +390,9 @@ func (s *Service) proposals(ctx context.Context, r *request) error {
 		return err
 	}
 	var held []store.Treasury
+	labels := make(map[store.TreasuryID]string, len(treasuries))
 	for _, t := range treasuries {
+		labels[t.ID] = t.Label
 		if t.Kind == store.TreasuryContract {
 			held = append(held, t)
 		}
@@ -402,8 +404,22 @@ func (s *Service) proposals(ctx context.Context, r *request) error {
 	var b strings.Builder
 	if len(list) > 0 {
 		fmt.Fprintf(&b, "Recent proposals for %s:\n", r.org.DisplayName)
+		// The deployment's asset, which is what a proposal's amount is in.
+		asset, err := s.sender.TreasuryAsset("")
+		if err != nil {
+			return err
+		}
 		for _, p := range list {
-			fmt.Fprintf(&b, "\n#%d · %s · %s", p.ID, p.Kind, p.Status)
+			fmt.Fprintf(&b, "\n#%d · %s", p.ID, p.Kind)
+			// Zero moves none of the deployment's asset: a trustline, say.
+			if p.Amount != 0 {
+				fmt.Fprintf(&b, " · %s %s", p.Amount.Display(), asset.GetCode())
+			}
+			// Only worth its room when there is more than one to tell apart.
+			if len(treasuries) > 1 && labels[p.Treasury] != "" {
+				fmt.Fprintf(&b, " · %s", labels[p.Treasury])
+			}
+			fmt.Fprintf(&b, " · %s", p.Status)
 			if p.Status == store.ProposalOpen {
 				fmt.Fprintf(&b, " · expires %s", p.ExpiresAt.UTC().Format("2 Jan 15:04 MST"))
 			}
