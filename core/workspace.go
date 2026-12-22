@@ -215,6 +215,11 @@ func (s *Service) limits(ctx context.Context, r *request) error {
 		}
 	}
 
+	// Read before the ceilings, so a change in between is noticed.
+	version, err := s.store.SpendLimitVersion(ctx, r.org.ID)
+	if err != nil {
+		return err
+	}
 	policy, err := s.store.SpendPolicyOf(ctx, r.org.ID)
 	if err != nil {
 		return err
@@ -248,7 +253,11 @@ func (s *Service) limits(ctx context.Context, r *request) error {
 				"Set a daily limit at least as large.")
 	}
 
-	if err := s.store.SetSpendPolicy(ctx, r.org.ID, policy); err != nil {
+	err = s.store.ChangeSpendPolicy(ctx, r.org.ID, version, policy, r.member.ID)
+	if errors.Is(err, store.ErrLimitsChanged) {
+		return r.reply(ctx, "Someone else changed the limits just now. Check them and try again.")
+	}
+	if err != nil {
 		return err
 	}
 	s.log.Info("spend limits changed", "org", r.org.ID,
