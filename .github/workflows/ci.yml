@@ -29,23 +29,23 @@ jobs:
     name: go
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
           cache: true
 
       # test-js runs the browser's own renderer against the Go golden corpus,
       # so the Node toolchain is part of the Go gate, not separate from it.
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: '22'
 
       # The test harness downloads and extracts a Postgres binary on first use.
       # Without this cache every run pays for that again.
       - name: Cache embedded Postgres
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/.embedded-postgres-go/extracted
           key: embedded-postgres-${{ runner.os }}
@@ -64,17 +64,37 @@ jobs:
 
       - run: make check
 
+  actions:
+    name: actionlint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Check workflow files
+        run: make lint-actions
+
   contracts:
     name: contracts
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
 
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: contracts
+          workspaces: |
+            contracts
+            contracts/accounts
+
+      - run: make lint-contracts
 
       - run: make test-contracts
 
@@ -85,9 +105,9 @@ jobs:
       run:
         working-directory: marketing
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: '22'
           cache: npm

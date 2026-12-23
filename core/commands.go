@@ -50,6 +50,8 @@ const (
 	// needsSoroban is a treasury held by a contract: an RPC to reach one
 	// through, and treasury code on this network to run.
 	needsSoroban
+	// needsPayouts is an anchor to pay bank accounts through.
+	needsPayouts
 )
 
 func (s *Service) registerCommands() {
@@ -88,11 +90,13 @@ func (s *Service) registerCommands() {
 	cmds = append(cmds, s.assetCommands()...)
 	cmds = append(cmds, s.reclaimCommands()...)
 	cmds = append(cmds, s.statementCommands()...)
+	cmds = append(cmds, s.historyCommands()...)
 	cmds = append(cmds, s.policyCommands()...)
 	cmds = append(cmds, s.provisioningCommands()...)
 	cmds = append(cmds, s.workspaceCommands()...)
 	cmds = append(cmds, s.connectorCommands()...)
 	cmds = append(cmds, s.contractCommands()...)
+	cmds = append(cmds, s.payoutCommands()...)
 
 	s.commands = make(map[string]*command, len(cmds))
 	s.catalog = make([]chat.Command, 0, len(cmds))

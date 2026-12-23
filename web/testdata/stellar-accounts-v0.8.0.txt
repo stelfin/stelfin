@@ -1,0 +1,26 @@
+# OpenZeppelin stellar-accounts v0.8.0: the signatures web/static/smartaccount.js pins.
+# https://github.com/OpenZeppelin/stellar-contracts, tag v0.8.0, commit ddc327eb92d63709436da3a8455f641c2d5476c5.
+# Copied from the files named below, each item joined onto one line and doc comments dropped.
+# Regenerate from a checkout of that tag; smartaccount.test.js reads this file.
+
+## packages/accounts/src/smart_account/mod.rs
+fn add_context_rule(e: &Env, context_type: ContextRuleType, name: String, valid_until: Option<u32>, signers: Vec<Signer>, policies: Map<Address, Val>) -> ContextRule
+fn update_context_rule_valid_until(e: &Env, context_rule_id: u32, valid_until: Option<u32>) -> ContextRule
+fn remove_context_rule(e: &Env, context_rule_id: u32)
+fn add_signer(e: &Env, context_rule_id: u32, signer: Signer) -> u32
+fn remove_signer(e: &Env, context_rule_id: u32, signer_id: u32)
+fn add_policy(e: &Env, context_rule_id: u32, policy: Address, install_param: Val) -> u32
+fn remove_policy(e: &Env, context_rule_id: u32, policy_id: u32)
+
+## packages/accounts/src/smart_account/storage.rs
+pub enum Signer { Delegated(Address), External(Address, Bytes) }
+pub enum ContextRuleType { Default, CallContract(Address), CreateContract(BytesN<32>), CreateContractExternalRef(Address, String) }
+
+## packages/accounts/src/policies/simple_threshold.rs
+pub struct SimpleThresholdAccountParams { pub threshold: u32 }
+
+## packages/accounts/src/policies/weighted_threshold.rs
+pub struct WeightedThresholdAccountParams { pub signer_weights: Map<Signer, u32>, pub threshold: u32 }
+
+## packages/accounts/src/policies/spending_limit.rs
+pub struct SpendingLimitAccountParams { pub spending_limit: i128, pub period_ledgers: u32 }

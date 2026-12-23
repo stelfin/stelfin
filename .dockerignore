@@ -12,6 +12,7 @@ DESIGN.md
 .env.*
 !.env.example
 contracts/target/
+contracts/accounts/target/
 contracts/*/test_snapshots/
 .dev/
 e2e/e2e-hold.txt

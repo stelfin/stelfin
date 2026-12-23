@@ -57,7 +57,7 @@ Package layout:
 | `internal/pgtest` | embedded Postgres harness for tests |
 | `cmd/stelfind` | production server entrypoint, configured through the environment |
 | `cmd/stelfin-dev` | local development server: embedded Postgres, `.env`, testnet defaults |
-| `cmd/stelfinctl` | operator CLI: list, suspend, and resume workspaces |
+| `cmd/stelfinctl` | operator CLI: list, suspend, and resume workspaces; show ingestion cursors |
 | `core/` | orchestration: org resolution, role checks, command dispatch, treasuries/proposals, free-text fallback |
 | `api/` | HTTP only: webhooks, the signing endpoints, the token types |
 | `api/intent`, `api/decoder` | tokenizer, verifier, normalizer, resolver; the Claude decoder |
@@ -72,7 +72,7 @@ Package layout:
 | `ledger/`, `ledger/store/` | the double-entry engine, migrations, and every org-scoped query in the system |
 | `settlement/` | transaction construction, description, submission — classic and Soroban |
 | `ingestion/` | Horizon and Soroban event ingestion |
-| `contracts/` | the Rust Soroban workspace (`dao-treasury`, `connector-registry`) and deployment metadata |
+| `contracts/` | the Rust Soroban workspace (`dao-treasury`, `connector-registry`) and deployment metadata; `contracts/accounts/` is a separate workspace for the smart-account spike, not deployed |
 | `contracts/treasuryabi` | Go ABI encoding/decoding for the Soroban treasury contract |
 | `web/` | the static pages that verify and sign |
 | `marketing/` | the public site (a separate Next.js module) |
@@ -170,6 +170,37 @@ that has passed and cleared its timelock. Restricting it to the bot would make
 our uptime a treasury liveness dependency, which is the worst property a
 treasury tool can have.
 
+#### How big a `dao_treasury` can grow
+
+Some calls cost more as a treasury grows. Settling a proposal, on a vote or a
+tally, reads every member's weight. `bump` renews every member and every
+allowed recipient. The constructor writes an entry for each. Each of those is a
+ledger entry in the transaction's footprint, and a transaction may hold at most
+400 entries and write at most 200 (Stellar's per-transaction limits,
+[Resource limits & fees](https://developers.stellar.org/docs/networks/resource-limits-fees),
+the same numbers soroban-sdk 27 checks in tests). Past that the call fails for
+everyone, and a treasury that cannot settle a vote cannot vote to shrink itself
+either.
+
+Measured by `capacity` in `contracts/dao-treasury/src/test.rs`, keeping half of
+every storage limit and three quarters of the compute ones spare:
+
+| | The most, counted together | Why |
+|---|---|---|
+| Members and allowed recipients a treasury holds | **192** | `bump` needs one footprint entry for each plus three; settling, one per member plus about six |
+| Founders and recipients it is created with | **96** | the constructor writes one entry for each plus two; a treasury grows past that by vote, one entry at a time |
+
+With no margin at all, `bump` stops fitting at 397 members and recipients
+together, and settling at about 394 members. Instructions and memory are far
+from binding: `bump` at 192 uses about 25 million of the 400 million
+instructions a transaction may. `propose`, `execute` and `spend` read the same
+few entries at any size. The contract refuses nothing past these numbers yet;
+the tests fail if a change makes the numbers stop fitting.
+
+The numbers assume the treasury's entries are live, which is what `bump` is
+for. Restoring archived ones is a transaction of its own, with its own limit of
+200 entries read from disk.
+
 ### Treasuries held by a contract
 
 A workspace's treasury is one of two kinds, and they are signed for in
@@ -211,6 +242,15 @@ the contract, the Go that builds calls (`contracts/treasuryabi`), and the page
 that reads them (`web/static/treasury.js`). Each is tested against one file,
 `contracts/dao-treasury/testdata/abi.tsv`, which the contract's own suite
 writes from its real types.
+
+The planned smart-account treasury gets the same treatment for changes to its
+rules. `web/static/smartaccount.js` pins the seven rule-changing functions of
+OpenZeppelin `stellar-accounts` v0.8.0, says each in words from the call's
+values, and refuses anything else. It reads a policy's setting only for a
+policy contract whose address is pinned in that file, and none is pinned until
+stelfin deploys them. Its table is tested against the signatures copied from
+the tag into `web/testdata/stellar-accounts-v0.8.0.txt`. The signing page does
+not load it yet.
 
 **Lifetime.** Ledger entries are rented by the byte and archived when the rent
 runs out; on testnet a new entry gets seven days. A treasury renews its own
@@ -350,9 +390,13 @@ into the call. Restores are described by both renderers and pinned in the
 golden corpus; none has been run on chain, because a test cannot make testnet
 archive something on demand.
 
-`ExtendFootprintTtl` is still not assembled. Nothing asks for it: extending is
-paying ahead of time to avoid a restore, and restoring when it is needed is
-built.
+`settlement.Assemble` writes the footprint into an `ExtendFootprintTtl` or a
+`RestoreFootprint` as it does into a contract call, under the same rules: a
+signed envelope refused, a footprint over the ceiling refused, the sequence
+and time bounds kept. `PrepareExtension` (with its own, lower ceiling checked
+first) and `BuildRestore` both go through it, so those rules live in one
+place. Nothing extends or restores on its own account: extending is paying
+ahead of time to avoid a restore, and a restore is still a proposal of its own.
 
 ### Smaller things, each reachable today
 
@@ -365,11 +409,10 @@ built.
   posted once.
 - **Spend ceilings do not bound contract calls.** Stated where calls are turned
   on and in every `/invoke` reply.
-- **A statement names who a movement was with, not their address.** The books
-  record which account a payment moved between: a member, another treasury, the
-  network fee, or "outside this workspace". The outside address and the memo
-  are not in them. Every line carries the transaction hash, and the network has
-  both. What a treasury held before it was linked is one opening line, "held
+- **Older statement lines have no outside address or memo.** Lines booked from
+  classic operations carry both, and token transfer events the address only.
+  Movements booked before these were recorded name their counterparty in words;
+  the transaction hash is on every line, and the network has the rest. What a treasury held before it was linked is one opening line, "held
   before these books began", not the history behind it.
 - **A statement link is short-lived rather than single-use.** It lasts 15
   minutes, and on every fetch the server checks that the admin who asked for it
@@ -443,8 +486,6 @@ What end-to-end still does not cover:
 - `connector`'s rate limiter is in-process, so two instances of stelfin each
   allow the full rate. Making it shared costs a round trip to Postgres on the
   hot path of every connector call.
-- `settlement.Assemble` refuses `ExtendFootprintTtl` and `RestoreFootprint`
-  rather than assembling them. Neither is reachable from chat yet.
 - Restoring archived Soroban state is surfaced (`ErrArchivedState`) and never
   done automatically, because restoring costs money and changes what the
   transaction does.
@@ -520,9 +561,11 @@ What it does not cover, stated so nobody finds it out:
   address that signed. A signer whose address is linked to no member, or who
   holds a role only through a binding (a Discord role, or being a Telegram
   group's admin), counts as a signer but not as having a role.
-- Payees are matched by exact address. A payment to a muxed `M…` address does
-  not match its account's `G…` entry, so it is treated as unlisted, which errs
-  towards refusing.
+- Payees are matched by account. A payment to a muxed `M…` address is checked
+  as the `G…` account it belongs to: listed if that account is, and held as long.
+  So listing an exchange's account allows every deposit address under it, and
+  the policy cannot tell one customer's from another's. The envelope and the
+  signing page carry the whole `M…` address, beside the account.
 - A contract call the treasury signs (`/invoke`) names no payee and no amount
   the policy can read, so neither the payee list nor the tiers apply to it. The
   contract has to be allowed first (`/contract allow`), which only an admin can do.
@@ -530,6 +573,185 @@ What it does not cover, stated so nobody finds it out:
   put to the signers; the policy decides who must sign.
 - The approve page shows the network's weight. Whether the policy is met is
   said in chat: `/approve`, and `/execute` when it holds a payment back.
+  `GET /v1/proposal` already returns it, as a `policy` object sent only when
+  the treasury has one: the version, the signers and role it asks for and has,
+  the unlisted payees, whether it is met, and in `blocked` a sentence saying
+  why it refuses the payment outright. The page does not show it yet.
+
+#### On chain, for a smart-account treasury (proposed)
+
+Nothing in this section is built. It is the mapping to agree on before any
+compiler is written, because the two models do not line up one to one.
+
+The plan is a third kind of treasury. Each treasury would get its own smart
+account built from OpenZeppelin `stellar-accounts` v0.8.0, whose context rules
+mirror the approval policy in force. Members stay `Delegated` signers, using
+the wallets they already have. **`dao_treasury` is unchanged.** It keeps no
+approval policy, and none of this goes into it, for the reason given in
+"Where it is enforced" above.
+
+**What OpenZeppelin gives.** Every path below is in
+[`OpenZeppelin/stellar-contracts` at tag `v0.8.0`](https://github.com/OpenZeppelin/stellar-contracts/tree/v0.8.0/packages/accounts)
+(commit `ddc327e`), under `packages/accounts/`, unless it says *main*.
+
+- **Rules and scopes.** A context rule binds a set of signers and policies to
+  one scope: `Default` (any call), `CallContract(address)`, or a contract
+  deployment (`ContextRuleType` in `src/smart_account/storage.rs`). It can
+  expire at `valid_until`, which is a ledger sequence and not a time
+  (`ContextRuleEntry`, same file).
+- **The caller picks the rule.** For each call it authorises, the caller names
+  the rule to check it against (`AuthPayload::context_rule_ids`). No rule is
+  searched for ("Authorization Matching Algorithm" in
+  `src/smart_account/mod.rs`). So every rule that matches a payment is a way to
+  make it, and the weakest such rule is the treasury's real policy on chain.
+- **How a rule passes.** Every policy on a rule must pass. A rule with no
+  policies needs all of its signers (same section of `src/smart_account/mod.rs`).
+- **Limits.** A rule holds at most 15 signers and 5 policies (`MAX_SIGNERS` and
+  `MAX_POLICIES` in `src/smart_account/mod.rs`). An account can hold any number
+  of rules (`README.md`). A classic account allows 20 signers.
+- **The three policies v0.8.0 ships** (`src/policies/`):
+  - `simple_threshold.rs`: N of the rule's signers.
+  - `weighted_threshold.rs`: a weight per signer and a threshold. A signer
+    missing from the weight map weighs nothing (`calculate_weight`).
+  - `spending_limit.rs`: installed only on a `CallContract` rule. It admits
+    only `transfer`, reads only the amount (the third argument, never the
+    recipient), and caps the total over the last `period_ledgers` ledgers.
+    It allows at most 815 transfers in a window (`MAX_HISTORY_ENTRIES`), and
+    needs one authenticated signer of the rule but counts no more.
+- **A payee allowlist is only on main.** `recipient_guard` is on *main*
+  (`src/policies/recipient_guard.rs` at `239b89c`, 2026-12-22) and in no
+  release. It admits only `transfer` to a listed `to`, matched exactly,
+  muxed ID included. Its own warning says a signer who is also in another
+  rule, such as a `Default` rule without the guard, can pay anyone through
+  that rule.
+- **Thresholds don't follow signer changes.** Threshold policies are not told
+  when their rule's signers change ("Security Warning: Signer Set Divergence"
+  in `src/policies/simple_threshold.rs` and `src/policies/weighted_threshold.rs`;
+  "Caveats" in `README.md`).
+- **The account can lock itself.** Every management call (rules, signers,
+  policies) is authorised by the account itself, so it needs a valid `Default`
+  rule or a `CallContract` rule for the account's own address. If the last one
+  is removed or lapses, the account is locked for good ("Losing the Last
+  Administrative Rule" in `README.md`; `remove_context_rule` in
+  `src/smart_account/mod.rs`).
+- **Clients build delegated signers' entries.** A `Delegated` signer
+  authorises a nested `__check_auth` entry that simulation does not return.
+  The client builds it (`Signer::Delegated` in `src/smart_account/storage.rs`).
+
+**The mapping.** Sort the tiers by `Above`, so A₁ < A₂ < … < Aₙ. A payment of
+amount p needs R(p) signers: the largest `Signers` of any tier with Aₜ < p, as
+`evaluatePolicy` takes it. That splits payments into bands:
+
+- band 0 is p ≤ A₁;
+- band k is Aₖ < p ≤ Aₖ₊₁;
+- band n is p > Aₙ.
+
+Each band gets one rule, scoped to `CallContract(asset)`. Here `asset` is the
+contract of the deployment's asset, which is what a proposal's `Amount` is
+counted in. Its signers are the members.
+
+| `store.ApprovalRules` | On chain | What differs |
+|---|---|---|
+| `Tiers[].Above` | Band k < n's rule carries `spending_limit` with a limit of Aₖ₊₁ over a window. Band n's rule has none. | The cap is a rolling total, not a cap on each payment (see below). |
+| `Tiers[].Signers` | `simple_threshold` with Rₖ on band k's rule, the largest `Signers` among the tiers that apply to it. | Band 0 has no tier. A classic treasury falls back to the account's own thresholds, and a smart account has none (question 1). |
+| `Tiers[].Role` | `weighted_threshold` on the same rule: weight 1 for each member holding the role or a higher one (`Role.AtLeast`), 0 for the rest, threshold 1. With `simple_threshold` beside it, both must pass, which is exactly "Rₖ different signers, one of them with the role". | Today the role is read from stelfin's database when the payment is submitted. On chain it is whoever held the role when the weights were last written. |
+| `Payees[].Address` | v0.8.0: nothing. *main*: `recipient_guard` listing them, on every band's rule. | `Payees[].Name` stays off chain. |
+| `Outside` = `allow` | No guard. | None. |
+| `Outside` = `refuse` | v0.8.0: nothing. *main*: the guard on every band's rule. | The `Default` rule still pays anyone. |
+| `Outside` = `extra` | v0.8.0: nothing. *main*: each band twice. One rule carries the guard and needs Rₖ. One doesn't and needs max(Rₖ, 1) + 1, as `evaluatePolicy` adds. | Twice the rules to keep in step. |
+| `Hold` | Nothing. | No OZ policy has a start time, and `valid_until` is only an end. |
+| *(no field)* | One `Default` rule: the members as signers, and `simple_threshold` at least Rₙ and at least what a policy change needs. | It matches any call, payments included, and it is the rule every management call needs. So it is the true ceiling (question 6). |
+| `valid_until` | Not used: no field of `ApprovalRules` expires. It would fit a time-limited budget, a band rule that lapses, counted in ledgers. | Question 2. |
+
+**Not enforced on chain; stelfin keeps enforcing it.** So nobody is told the
+network enforces more than it does:
+
+- **The hold**, always.
+- **The payee list and `Outside`**, entirely on v0.8.0. With main's
+  `recipient_guard`, they hold only for transfers through guarded rules, and
+  never through the `Default` rule.
+- **Each payment's own tier.** On chain a band's cap is a rolling total, so
+  stelfin still checks every payment against its own amount.
+- **Roles as they are now.** The chain knows the holders as of the last
+  sync.
+- **Payee names, and the statement text** the signers agreed to.
+- **What a classic treasury's policy doesn't cover either:** contract calls
+  through `/invoke`, and `/limits`. The list above applies to both kinds.
+
+**Per payment, or a rolling total.** A tier is per payment: "a payment over
+1,000 needs 3 signers". Band k's rule instead lets Rₖ signers move at most
+Aₖ₊₁ *in total* over the window. That is never looser for a single payment: a
+payment over Aₖ₊₁ cannot pass band k's rule at all, and a smaller one can
+always be signed under a higher band. It is stricter on a busy day. Once a
+band's allowance is used up, the next payment in that band needs the next
+band's signers, however small it is.
+
+The window would be a day, 17,280 ledgers at the five seconds a ledger that
+OZ's own example in `src/policies/spending_limit.rs` assumes. Ledgers are not a
+fixed length of time.
+
+What signers are told:
+
+- `/policy` and the signing page would say both rules. For example: "stelfin
+  asks each payment over 1,000 for 3 of you. On chain, payments that 2 of you
+  sign may add up to 1,000 in any day (17,280 ledgers); past that, the next
+  needs 3 of you." The chain's rule is the one a signer who submits elsewhere
+  is held to.
+- When stelfin builds a payment it picks the lowest band whose window has
+  room, reading the policy's stored total for that rule. If that pushes a
+  payment up a band, it says so before anyone signs: "this needs 3 signatures,
+  not 2, because today's 2-signer allowance is used".
+
+**When a member joins or leaves.** Every rule lists the members, so every
+change touches every rule. There are n + 2 rules, or 2(n + 1) + 1 with
+`Outside` = `extra`. All of them change in one management transaction, signed
+under the `Default` rule.
+
+- **Joining.** `add_signer` on every rule. stelfin's tiers are absolute counts
+  ("N different signers"), not fractions, so a threshold of N still means what
+  the tier meant. OZ's warning that a 3-of-3 silently becomes a 3-of-5 is about
+  fractions, which no stelfin tier is. The new member gets a role weight only
+  on rules whose role they hold.
+- **Leaving.** Before `remove_signer`, check that every rule stays reachable:
+  each threshold is no more than the signers left, and each role rule keeps a
+  holder. Lower a threshold before the removal, in the same transaction, as
+  OZ says. Remove the member's weight from the role maps too. A removal that
+  would leave the `Default` rule unreachable is refused, the way the classic
+  lockout check refuses one, because it would lock the account for good.
+- **A role changing in chat.** The weights are rewritten in a management
+  transaction. Until it lands, the chain holds the old holders and stelfin
+  checks the new ones, so a payment has to satisfy both.
+
+**Open questions for the maintainers.**
+
+1. **The base.** What does band 0, below every tier, need? A classic treasury
+   has the account's medium threshold. A smart account would need a base
+   signer count set when the treasury is created.
+2. **Windows and expiry.** Is a day the right window, and should a treasury
+   choose its own? How are ledger counts, for windows and for any
+   `valid_until`, shown as time?
+3. **More than 15 members.** A rule holds 15 signers. Choose a signing group of
+   up to 15, or refuse a smart-account treasury with more members?
+4. **The payee list.** Wait for `recipient_guard` in an audited release, or
+   ship with the payee list and `Outside` enforced by stelfin only, and say
+   so?
+5. **The hold.** Keep it off chain, or add a payee to the guard only when their
+   hold ends? That needs a management transaction, signed under the `Default`
+   rule, at that moment.
+6. **The `Default` rule.** Should its threshold be the top band's Rₙ, or a
+   separate admin threshold, as a policy change takes the medium threshold
+   today? It authorises any call, so whatever it is, it is the most any
+   payment really needs.
+7. **Keeping rules in step.** After each policy version, member change or role
+   change, stelfin would propose the management transaction. Should payments
+   be refused while one is pending, or only flagged?
+8. **Wallets.** Can the wallets members use sign the nested `__check_auth`
+   entry a `Delegated` signer needs? If not, are `External` signers (an
+   ed25519 or passkey verifier) acceptable instead, at the cost of a key per
+   member that is not their wallet?
+9. **Other assets.** Only the deployment's asset gets band rules, so a payment
+   in any other asset the account holds falls to the `Default` rule. Refuse
+   other assets, or give each one its own bands?
 
 ### What is next
 
@@ -599,8 +821,43 @@ oversights:
 - An AI-model connector.
 - A trading and DEX connector.
 - Per-org Google OAuth, rather than one service account.
-- A KMS signer. The `signer` seam exists and takes a signing function, so this
-  is configuration rather than redesign.
+
+## The operator key in a key service
+
+Set `STELFIN_KMS_KEY` instead of `STELFIN_TREASURY_SEED` and the operator's key
+never leaves Google Cloud KMS. Setting both, or neither, stops the server at
+start.
+
+**Which service.** Cloud KMS, algorithm `EC_SIGN_ED25519`, which is pure
+Ed25519 as Stellar needs. Google offers it at the software protection level, not
+in an HSM: the key cannot be exported, but it is not held in dedicated
+hardware. No SDK is added; the server calls `asymmetricSign` over REST and
+checks each signature against the public key before using it.
+
+**Identity.** On Google Cloud the metadata server supplies it and no secret is
+stored. Elsewhere set `GOOGLE_APPLICATION_CREDENTIALS` to a service account key
+file. The account needs `roles/cloudkms.signer` and
+`roles/cloudkms.publicKeyViewer` on this one key.
+
+**Cost.** About $0.06 a month for each active software key version and $0.03 per
+10,000 operations, at the prices in force in 2026. Check
+https://cloud.google.com/kms/pricing.
+
+**Rotation.** KMS does not rotate signing keys by itself, and a new key is a new
+public key. To keep the operator's account, and the reserves it sponsors, add an
+offline recovery signer to the account when you create it. To rotate: create a
+new key version, use the recovery key to add the new version's public key as a
+signer and remove the old one (setting the master weight to 0 if the old key was
+the account's own), then point `STELFIN_KMS_KEY` at the new version and set
+`STELFIN_OPERATOR_ADDRESS` to the account. Restart, then disable the old
+version.
+
+**While the service is unreachable.** A running server keeps answering reads;
+anything that needs the operator's signature fails and nothing is submitted. A
+server cannot start, because it asks for the public key first.
+
+A relay key set with `STELFIN_RELAY_SEED` is still a seed in the environment;
+leave it unset to have the operator relay through KMS.
 
 ## Not yet designed
 
@@ -609,6 +866,5 @@ oversights:
   `dao_treasury`, whose interface the page pins; a third-party contract called
   with `/invoke` is still shown value by value and not interpreted.
 - Concurrent proposals against one treasury (CAP-21 preconditions).
-- A remote signer for the operator key.
 - Compliance: Travel Rule, sanctions screening, SEP-12 KYC.
 - Self-hosted Horizon and Soroban RPC rather than the public instances.

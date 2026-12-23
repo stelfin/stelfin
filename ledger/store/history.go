@@ -63,6 +63,9 @@ type HistoryRow struct {
 	Asset       ledger.AssetID
 	AssetCode   string
 	Amount      money.Stroops
+	// Counterparty says who was on the other side, in the words a statement
+	// uses: see counterpartySQL.
+	Counterparty string
 }
 
 // History returns a page of an org's history, newest first, with the cursor to
@@ -120,7 +123,8 @@ func (s *Store) History(
 
 	query := `
 		SELECT t.id, t.kind, t.occurred_at, COALESCE(t.external_ref, ''),
-		       e.account_id, a.name, e.asset_id, s.code, e.amount
+		       e.account_id, a.name, e.asset_id, s.code, e.amount,
+		       ` + counterpartySQL + `
 		  FROM ledger_entries e
 		  JOIN ledger_transactions t ON t.id = e.transaction_id
 		  JOIN ledger_accounts a ON a.id = e.account_id
@@ -139,7 +143,7 @@ func (s *Store) History(
 	for rows.Next() {
 		var r HistoryRow
 		if err := rows.Scan(&r.TxID, &r.Kind, &r.OccurredAt, &r.ExternalRef,
-			&r.Account, &r.AccountName, &r.Asset, &r.AssetCode, &r.Amount); err != nil {
+			&r.Account, &r.AccountName, &r.Asset, &r.AssetCode, &r.Amount, &r.Counterparty); err != nil {
 			return nil, Cursor{}, fmt.Errorf("store: scan history row: %w", err)
 		}
 		out = append(out, r)

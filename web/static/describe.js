@@ -77,6 +77,27 @@
     return out;
   }
 
+  // muxedAccount returns the G… account under an M… address, or null for any
+  // other address. destinationFields and namedDestination mirror
+  // settlement/describe.go: a muxed destination is shown with the account it
+  // belongs to, because neither can be read off the other by eye.
+  function muxedAccount(address) {
+    if (!StellarSdk.StrKey.isValidMed25519PublicKey(address)) return null;
+    return StellarSdk.MuxedAccount.fromAddress(address, "0").baseAccount().accountId();
+  }
+
+  function destinationFields(destination) {
+    const fields = [{ label: "destination", kind: "address", value: destination }];
+    const account = muxedAccount(destination);
+    if (account) fields.push({ label: "destination account", kind: "address", value: account });
+    return fields;
+  }
+
+  function namedDestination(destination) {
+    const account = muxedAccount(destination);
+    return account ? destination + " (account " + account + ")" : destination;
+  }
+
   function describePath(path) {
     if (!path || path.length === 0) return "direct";
     return path.map(describeAsset).join(" \u2192 ");
@@ -331,11 +352,11 @@
         const amount = normalizeAmount(op.amount);
         const asset = describeAsset(op.asset);
         out.type = "payment";
-        out.summary = "Send " + amount + " " + assetCode(asset) + " to " + op.destination;
+        out.summary = "Send " + amount + " " + assetCode(asset) + " to " + namedDestination(op.destination);
         out.fields = [
           { label: "amount", kind: "amount", value: amount },
           { label: "asset", kind: "asset", value: asset },
-          { label: "destination", kind: "address", value: op.destination },
+          ...destinationFields(op.destination),
         ];
         break;
       }
@@ -353,8 +374,8 @@
 
       case "accountMerge": {
         out.type = "account_merge";
-        out.summary = "Merge this account into " + op.destination + ", closing it";
-        out.fields = [{ label: "destination", kind: "address", value: op.destination }];
+        out.summary = "Merge this account into " + namedDestination(op.destination) + ", closing it";
+        out.fields = destinationFields(op.destination);
         break;
       }
 
@@ -417,7 +438,8 @@
             : op.type === "createPassiveSellOffer"
               ? "Passively sell"
               : "Sell";
-        const amount = normalizeAmount(op.amount);
+        // A buy offer decodes its amount as buyAmount, not amount.
+        const amount = normalizeAmount(op.type === "manageBuyOffer" ? op.buyAmount : op.amount);
         const selling = describeAsset(op.selling);
         const buying = describeAsset(op.buying);
         const rate = priceOf(rawOp);
@@ -460,12 +482,12 @@
         const destAsset = describeAsset(op.destAsset);
         out.type = "path_payment_strict_send";
         out.summary =
-          "Send " + send + " " + assetCode(sendAsset) + " to " + op.destination +
+          "Send " + send + " " + assetCode(sendAsset) + " to " + namedDestination(op.destination) +
           ", who receives at least " + destMin + " " + assetCode(destAsset);
         out.fields = [
           { label: "send amount", kind: "amount", value: send },
           { label: "send asset", kind: "asset", value: sendAsset },
-          { label: "destination", kind: "address", value: op.destination },
+          ...destinationFields(op.destination),
           { label: "destination asset", kind: "asset", value: destAsset },
           { label: "minimum received", kind: "amount", value: destMin },
           { label: "path", kind: "raw", value: describePath(op.path) },
@@ -480,12 +502,12 @@
         const destAsset = describeAsset(op.destAsset);
         out.type = "path_payment_strict_receive";
         out.summary =
-          "Send " + op.destination + " at most " + sendMax + " " + assetCode(sendAsset) +
+          "Send " + namedDestination(op.destination) + " at most " + sendMax + " " + assetCode(sendAsset) +
           " so they receive " + destAmount + " " + assetCode(destAsset);
         out.fields = [
           { label: "maximum sent", kind: "amount", value: sendMax },
           { label: "send asset", kind: "asset", value: sendAsset },
-          { label: "destination", kind: "address", value: op.destination },
+          ...destinationFields(op.destination),
           { label: "destination asset", kind: "asset", value: destAsset },
           { label: "received", kind: "amount", value: destAmount },
           { label: "path", kind: "raw", value: describePath(op.path) },

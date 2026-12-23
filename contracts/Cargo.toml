@@ -1,6 +1,9 @@
 [workspace]
 resolver = "2"
 members = ["connector-registry", "dao-treasury"]
+# The smart-account spike is a workspace of its own, on a different soroban-sdk:
+# see accounts/README.md.
+exclude = ["accounts"]
 
 [workspace.package]
 version = "0.1.0"

@@ -4,7 +4,7 @@
 # should be trivial to audit and hard to tamper with from inside its own
 # container.
 
-FROM golang:1.25-alpine AS build
+FROM golang:1.27-alpine AS build
 WORKDIR /src
 
 # Dependencies first so they cache across builds that only touch source.

@@ -196,6 +196,22 @@
     return at === -1 ? asset : asset.slice(0, at);
   }
 
+  // The anchor's terms for a bank payout. A response without them, such as the
+  // one that follows signing, leaves what is already shown.
+  function renderPayout(p) {
+    if (!p) return;
+    $("payoutAnchor").textContent = p.anchor;
+    $("payoutReceives").textContent = p.receives || "not stated";
+    $("payoutFee").textContent = p.fee || "not stated";
+    $("payoutRate").textContent = p.rate || "not stated";
+    $("payoutExpires").textContent =
+      p.quote_expires_at ? new Date(p.quote_expires_at).toLocaleString() : "not stated";
+    $("payoutReference").textContent = p.reference;
+    $("payoutStated").textContent = p.stated || "";
+    $("payoutStatedRow").hidden = !p.stated;
+    $("payout").hidden = false;
+  }
+
   function renderPeople(id, addresses, emptyText) {
     const list = $(id);
     list.innerHTML = "";
@@ -299,6 +315,7 @@
     $("memo").textContent = d.memo_type === "none" ? "none" : d.memo_type + ": " + d.memo;
     $("sequence").textContent = d.sequence;
 
+    renderPayout(data.payout);
     renderBatch(d, data);
     renderOperations(d);
     renderPeople("signed", data.signed, "Nobody yet.");

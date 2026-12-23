@@ -86,7 +86,7 @@ func TestContractTreasuryEndToEnd(t *testing.T) {
 		t.Fatalf("read the network's latest ledger: %v", err)
 	}
 
-	startServer(t, base, map[string]string{
+	env := map[string]string{
 		"STELFIN_HTTP_ADDR":               fmt.Sprintf("127.0.0.1:%d", port),
 		"STELFIN_BASE_URL":                base,
 		"STELFIN_DATABASE_URL":            db.DSN,
@@ -94,7 +94,6 @@ func TestContractTreasuryEndToEnd(t *testing.T) {
 		"STELFIN_HORIZON_URL":             horizonURL,
 		"STELFIN_SOROBAN_RPC_URL":         sorobanURL,
 		"STELFIN_SOROBAN_START_LEDGER":    fmt.Sprint(root.HorizonSequence),
-		"STELFIN_TREASURY_SEED":           operator.Seed(),
 		"STELFIN_WEBAUTH_SEED":            webAuth.Seed(),
 		"STELFIN_ASSET_CODE":              "USDC",
 		"STELFIN_ASSET_ISSUER":            issuer.Address(),
@@ -103,8 +102,9 @@ func TestContractTreasuryEndToEnd(t *testing.T) {
 		"STELFIN_TELEGRAM_WEBHOOK_SECRET": webhookSecret,
 		"STELFIN_TELEGRAM_API_URL":        telegram.URL,
 		"STELFIN_SHUTDOWN_GRACE":          "5s",
-	})
-
+	}
+	operatorKey(t, env, operator)
+	startServer(t, base, env)
 	// The commands a contract treasury needs are offered, because this
 	// deployment has an RPC and the code is on this network.
 	published := telegram.published(t)

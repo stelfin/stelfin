@@ -437,7 +437,8 @@ func TestTheFilterAsksTheRpcForTransfers(t *testing.T) {
 	if len(segments) != 4 {
 		t.Fatalf("%d topic segments, want the function name and three arguments", len(segments))
 	}
-	if segments[0].ScVal == nil || string(*segments[0].ScVal.Sym) != "transfer" {
+	var name xdr.ScVal
+	if err := name.UnmarshalBinary(segments[0].ScVal); err != nil || name.Sym == nil || string(*name.Sym) != "transfer" {
 		t.Errorf("first segment = %+v", segments[0])
 	}
 	for i, seg := range segments[1:] {

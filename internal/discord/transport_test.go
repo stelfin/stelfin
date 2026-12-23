@@ -11,6 +11,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -64,6 +66,14 @@ type stubAPI struct {
 	mu     sync.Mutex
 	calls  []recordedCall
 	status map[string]int
+	once   []stubbedResponse // answers given once each, in order, first
+}
+
+// stubbedResponse is one answer the stub gives.
+type stubbedResponse struct {
+	status int
+	body   string
+	header map[string]string
 }
 
 type recordedCall struct {
@@ -88,13 +98,20 @@ func newStubAPI(t *testing.T) *stubAPI {
 		if code == 0 {
 			code = s.status["*"]
 		}
+		answer := stubbedResponse{status: code, body: `{}`}
+		if len(s.once) > 0 {
+			answer, s.once = s.once[0], s.once[1:]
+		}
 		s.mu.Unlock()
 
-		if code == 0 {
-			code = http.StatusOK
+		if answer.status == 0 {
+			answer.status = http.StatusOK
 		}
-		w.WriteHeader(code)
-		_, _ = io.WriteString(w, `{}`)
+		for k, v := range answer.header {
+			w.Header().Set(k, v)
+		}
+		w.WriteHeader(answer.status)
+		_, _ = io.WriteString(w, answer.body)
 	}))
 	t.Cleanup(s.server.Close)
 	return s
@@ -104,6 +121,14 @@ func (s *stubAPI) failAll(code int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.status["*"] = code
+}
+
+// answerOnce queues an answer for the next call, whatever it is. Queued answers
+// are given in order, one call each, before the standing behaviour.
+func (s *stubAPI) answerOnce(r stubbedResponse) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.once = append(s.once, r)
 }
 
 func (s *stubAPI) recorded() []recordedCall {
@@ -791,5 +816,168 @@ func TestSendSplitsAReplyTooLongForOneMessage(t *testing.T) {
 		if body.Flags&flagSuppressEmbeds == 0 {
 			t.Errorf("followup %d would unfurl links (flags %d)", i, body.Flags)
 		}
+	}
+}
+
+func TestParseDiscordFixtures(t *testing.T) {
+	type want struct {
+		name         string
+		msgCount     int
+		dedupeID     string
+		command      string
+		args         string
+		userID       string
+		handle       string
+		spaceID      string
+		threadID     string
+		isDM         bool
+		options      map[string]string
+		roles        []string
+		isSpaceAdmin bool
+	}
+	cases := []want{
+		{
+			name:     "01-ping.json",
+			msgCount: 0,
+			dedupeID: "discord:000000000000000000",
+		},
+		{
+			name:         "02-guild-command-string.json",
+			msgCount:     1,
+			dedupeID:     "discord:100000000000000001",
+			command:      "send",
+			args:         "",
+			userID:       "420000000000000000",
+			handle:       "ada",
+			spaceID:      "111111111111111111",
+			threadID:     "222222222222222222",
+			isDM:         false,
+			options:      map[string]string{"amount": "100", "token": "USDC"},
+			roles:        []string{"400000000000000001"},
+			isSpaceAdmin: true,
+		},
+		{
+			name:         "03-guild-command-integer.json",
+			msgCount:     1,
+			dedupeID:     "discord:100000000000000002",
+			command:      "send",
+			args:         "USDC",
+			userID:       "420000000000000001",
+			handle:       "bob",
+			spaceID:      "111111111111111111",
+			threadID:     "222222222222222222",
+			isDM:         false,
+			options:      map[string]string{"amount": "50", "token": "USDC"},
+			roles:        []string{},
+			isSpaceAdmin: false,
+		},
+		{
+			name:         "04-guild-command-user.json",
+			msgCount:     1,
+			dedupeID:     "discord:100000000000000003",
+			command:      "send",
+			args:         "USDC",
+			userID:       "420000000000000002",
+			handle:       "dave",
+			spaceID:      "111111111111111111",
+			threadID:     "222222222222222222",
+			isDM:         false,
+			options:      map[string]string{"amount": "25", "token": "USDC", "to": "430000000000000000"},
+			roles:        []string{"400000000000000002"},
+			isSpaceAdmin: true,
+		},
+		{
+			name:         "05-dm-command-string.json",
+			msgCount:     1,
+			dedupeID:     "discord:100000000000000004",
+			command:      "balance",
+			args:         "",
+			userID:       "420000000000000003",
+			handle:       "eve",
+			spaceID:      "555555555555555555",
+			threadID:     "555555555555555555",
+			isDM:         true,
+			options:      map[string]string{},
+			roles:        []string{},
+			isSpaceAdmin: false,
+		},
+		{
+			name:     "06-autocomplete.json",
+			msgCount: 0,
+			dedupeID: "discord:100000000000000005",
+		},
+		{
+			name:     "07-button-interaction.json",
+			msgCount: 0,
+			dedupeID: "discord:100000000000000006",
+		},
+		{
+			name:     "08-command-from-bot.json",
+			msgCount: 0,
+			dedupeID: "discord:100000000000000007",
+		},
+		{
+			name:     "09-modal-interaction.json",
+			msgCount: 0,
+			dedupeID: "discord:100000000000000008",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			body, err := os.ReadFile(filepath.Join("testdata", tc.name))
+			if err != nil {
+				t.Fatalf("read fixture: %v", err)
+			}
+			sg := newSigner(t)
+			api := newStubAPI(t)
+			tr := newTransport(t, sg, api)
+			d, err := tr.Parse(body)
+			if err != nil {
+				t.Fatalf("Parse(%s): %v", tc.name, err)
+			}
+			if len(d.Messages) != tc.msgCount {
+				t.Fatalf("%s: got %d messages, want %d", tc.name, len(d.Messages), tc.msgCount)
+			}
+			if tc.msgCount == 0 {
+				if d.Ack.Status != http.StatusOK {
+					t.Errorf("%s: ack status = %d, want 200", tc.name, d.Ack.Status)
+				}
+				return
+			}
+			m := d.Messages[0]
+			if m.DedupeID != tc.dedupeID {
+				t.Errorf("%s: DedupeID = %q, want %q", tc.name, m.DedupeID, tc.dedupeID)
+			}
+			if m.Command != tc.command {
+				t.Errorf("%s: Command = %q, want %q", tc.name, m.Command, tc.command)
+			}
+			if m.Args != tc.args {
+				t.Errorf("%s: Args = %q, want %q", tc.name, m.Args, tc.args)
+			}
+			if m.Actor.UserID != tc.userID {
+				t.Errorf("%s: Actor.UserID = %q, want %q", tc.name, m.Actor.UserID, tc.userID)
+			}
+			if m.Actor.Handle != tc.handle {
+				t.Errorf("%s: Actor.Handle = %q, want %q", tc.name, m.Actor.Handle, tc.handle)
+			}
+			if m.Conversation.SpaceID != tc.spaceID {
+				t.Errorf("%s: Conversation.SpaceID = %q, want %q", tc.name, m.Conversation.SpaceID, tc.spaceID)
+			}
+			if m.Conversation.ThreadID != tc.threadID {
+				t.Errorf("%s: Conversation.ThreadID = %q, want %q", tc.name, m.Conversation.ThreadID, tc.threadID)
+			}
+			if strconv.FormatBool(m.Conversation.IsDM) != strconv.FormatBool(tc.isDM) {
+				t.Errorf("%s: Conversation.IsDM = %v, want %v", tc.name, m.Conversation.IsDM, tc.isDM)
+			}
+			if fmt.Sprintf("%v", m.Options) != fmt.Sprintf("%v", tc.options) {
+				t.Errorf("%s: Options = %v, want %v", tc.name, m.Options, tc.options)
+			}
+			if fmt.Sprintf("%v", m.Actor.Roles) != fmt.Sprintf("%v", tc.roles) {
+				t.Errorf("%s: Actor.Roles = %v, want %v", tc.name, m.Actor.Roles, tc.roles)
+			}
+			if fmt.Sprintf("%v", m.Actor.IsSpaceAdmin) != fmt.Sprintf("%v", tc.isSpaceAdmin) {
+				t.Errorf("%s: Actor.IsSpaceAdmin = %v, want %v", tc.name, m.Actor.IsSpaceAdmin, tc.isSpaceAdmin)
+			}
+		})
 	}
 }

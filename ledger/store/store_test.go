@@ -163,7 +163,7 @@ func TestOrgForUnregisteredSpaceIsSilence(t *testing.T) {
 	}{
 		{chat.Telegram, "-999999999"},
 		{chat.Discord, "-100001"}, // same id, different platform
-		{"slack", "-100001"},      // a channel this build does not serve
+		{"matrix", "-100001"},     // a channel this build does not serve
 		{chat.Telegram, ""},
 	} {
 		_, ok, err := s.OrgForSpace(ctx, c.channel, c.space)
@@ -219,7 +219,7 @@ func TestCreateOrgRejectsBadInput(t *testing.T) {
 		"slug with space": func(p *CreateOrgParams) { p.Slug = "not a slug" },
 		"slug uppercase":  func(p *CreateOrgParams) { p.Slug = "NotASlug!" },
 		"no display name": func(p *CreateOrgParams) { p.DisplayName = "  " },
-		"bad channel":     func(p *CreateOrgParams) { p.Channel = "slack" },
+		"bad channel":     func(p *CreateOrgParams) { p.Channel = "matrix" },
 		"no space":        func(p *CreateOrgParams) { p.SpaceID = "" },
 		"bad network":     func(p *CreateOrgParams) { p.Network = "futurenet" },
 	} {
@@ -490,5 +490,27 @@ func must(t *testing.T, err error, what string) {
 	t.Helper()
 	if err != nil {
 		t.Fatalf("%s: %v", what, err)
+	}
+}
+
+// The schema names the channels it accepts, so a new one has to be added there
+// as well as in Go.
+func TestASlackWorkspaceIsStored(t *testing.T) {
+	s := New(testPool)
+	ctx := context.Background()
+
+	org, err := s.CreateOrg(ctx, CreateOrgParams{
+		Slug: "slack-workspace", DisplayName: "Slack workspace", Network: "testnet",
+		Channel: chat.Slack, SpaceID: "T0SLACK",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, found, err := s.OrgForSpace(ctx, chat.Slack, "T0SLACK")
+	if err != nil || !found || got.ID != org.ID {
+		t.Fatalf("lookup: %+v %v %v", got, found, err)
+	}
+	if _, err := s.EnsureMember(ctx, org.ID, chat.Slack, "U42", "ada"); err != nil {
+		t.Fatal(err)
 	}
 }

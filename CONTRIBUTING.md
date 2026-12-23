@@ -11,6 +11,13 @@ for a typical web app — read this before opening a pull request.
   the checks it has, and what tradeoffs were accepted on purpose rather than by
   accident. A change that looks like a simplification is often reopening a
   question already settled there.
+- Read [docs/threat-model.md](docs/threat-model.md) if your change touches any
+  trust boundary (webhooks, decoder/intent verification, signing pages,
+  submission, RPC/Horizon responses, connectors, or MCP tokens) — it maps each
+  boundary to the controls and tests that enforce it.
+- If you want the guided version — one payment walked through the code, from the
+  webhook to the ledger row, with the Stellar terms explained — read
+  [docs/codebase-tour.md](docs/codebase-tour.md).
 - Read the [Code of Conduct](CODE_OF_CONDUCT.md). All participation is expected
   to follow it.
 - Open an issue before starting non-trivial work, so the approach can be agreed
@@ -37,7 +44,7 @@ it under `$HOME`.
 Only create a local `.env` when you want to wire up optional integrations — for
 example, a Telegram bot token and webhook secret (`STELFIN_TELEGRAM_BOT_TOKEN`,
 `STELFIN_TELEGRAM_WEBHOOK_SECRET`), Discord credentials, or a decoder API key
-(`STELFIN_ANTHROPIC_API_KEY`). See [docs/running-locally.md](docs/running-locally.md)
+(`ANTHROPIC_API_KEY`). See [docs/running-locally.md](docs/running-locally.md)
 for details.
 
 Copying `.env.example` (`cp .env.example .env`) is for configuring a deployment
@@ -51,6 +58,7 @@ their own toolchain and their own command, and CI runs all of them:
 | You changed          | You need                                  | Run                                                |
 | -------------------- | ----------------------------------------- | -------------------------------------------------- |
 | `contracts/` (Rust)  | Rust, and the `stellar` CLI to build WASM | `make test-contracts`, then `make build-contracts` |
+| `contracts/` (Rust)  | Rust with `rustfmt` and `clippy`          | `make lint-contracts`                              |
 | `marketing/` (Next)  | Node                                      | `make check-web`                                   |
 | anything on testnet  | network access                            | `make e2e` (see [running locally](docs/running-locally.md)) |
 

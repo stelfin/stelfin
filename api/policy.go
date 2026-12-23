@@ -29,6 +29,7 @@ import (
 	"github.com/stelfin/stelfin/chat"
 	"github.com/stelfin/stelfin/internal/money"
 	"github.com/stelfin/stelfin/ledger/store"
+	"github.com/stelfin/stelfin/settlement"
 )
 
 var (
@@ -58,6 +59,17 @@ type PayeeOnHoldError struct {
 	Payee store.PolicyPayee
 	Until time.Time
 }
+
+// PayeeNotListedError is a payment to an address off the payee list, when the
+// policy refuses those. It is ErrPayeeNotListed under errors.Is.
+type PayeeNotListedError struct{ Address string }
+
+func (e *PayeeNotListedError) Error() string {
+	return fmt.Sprintf("%s: %s", ErrPayeeNotListed, e.Address)
+}
+
+// Is makes a PayeeNotListedError match ErrPayeeNotListed.
+func (e *PayeeNotListedError) Is(target error) bool { return target == ErrPayeeNotListed }
 
 func (e *PayeeOnHoldError) Error() string {
 	return fmt.Sprintf("api: %s (%s) can be paid from %s", e.Payee.Name, e.Payee.Address,
@@ -156,6 +168,8 @@ func NormaliseRules(r store.ApprovalRules) (store.ApprovalRules, error) {
 		switch {
 		case !payeeName.MatchString(p.Name):
 			return bad("a payee's name is one word of letters, digits, - or _, up to 32 long")
+		// A G… account and never a muxed address: listing the account covers
+		// every muxed address under it.
 		case !strkey.IsValidEd25519PublicKey(p.Address):
 			return bad("%s is not a Stellar account address", p.Address)
 		case names[p.Name]:
@@ -271,11 +285,14 @@ func evaluatePolicy(
 		}
 	}
 	for _, d := range destinations {
-		payee, listed := r.Listed(d)
+		// The list and the dates are of accounts, so a muxed address is looked
+		// up as the account it belongs to.
+		account := settlement.AccountOf(d)
+		payee, listed := r.Listed(account)
 		if listed {
 			// A listed payee missing a date was never put in force here:
 			// waiting forever is the safe reading of that.
-			from, ok := payableFrom[d]
+			from, ok := payableFrom[account]
 			if !ok || now.Before(from) {
 				if c.Blocked == nil {
 					c.Blocked = &PayeeOnHoldError{Payee: payee, Until: from}
@@ -286,7 +303,7 @@ func evaluatePolicy(
 		switch r.Outside {
 		case store.OutsideRefuse:
 			if c.Blocked == nil {
-				c.Blocked = fmt.Errorf("%w: %s", ErrPayeeNotListed, d)
+				c.Blocked = &PayeeNotListedError{Address: d}
 			}
 		case store.OutsideExtra:
 			c.Unlisted = append(c.Unlisted, d)
@@ -298,12 +315,15 @@ func evaluatePolicy(
 	return c
 }
 
-// destinationsOf returns every address a transaction sends value to, other
-// than the treasury itself: a swap's proceeds come home and pay nobody.
+// destinationsOf returns every account a transaction sends value to, other
+// than the treasury itself: a swap's proceeds come home and pay nobody. A muxed
+// address is the account it belongs to, so two of one exchange's deposit
+// addresses are one destination.
 func destinationsOf(tx *txnbuild.Transaction, treasury string) []string {
 	var out []string
 	seen := map[string]bool{}
 	add := func(d string) {
+		d = settlement.AccountOf(d)
 		if d != "" && d != treasury && !seen[d] {
 			seen[d] = true
 			out = append(out, d)

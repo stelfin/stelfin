@@ -19,8 +19,8 @@ import (
 // through to find out whether anything has changed. If it succeeds, the breaker
 // closes; if it fails, the cool-down starts again.
 //
-// In-process and per client, with the limitation connector's rate limiter
-// states for itself: two instances of stelfin each keep their own count.
+// In-process and per client: two instances of stelfin each keep their own
+// count. Unlike the guard's rate limit, there is no shared one to pass instead.
 
 // outcome is what a call told the breaker about the endpoint.
 type outcome int

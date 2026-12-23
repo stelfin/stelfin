@@ -1,0 +1,12 @@
+{
+  "id": "100000000000000004",
+  "type": 2,
+  "token": "interaction-token",
+  "channel_id": "555555555555555555",
+  "data": {
+    "id": "300000000000000004",
+    "name": "balance",
+    "options": []
+  },
+  "user": {"id": "420000000000000003", "bot": false, "username": "eve"}
+}

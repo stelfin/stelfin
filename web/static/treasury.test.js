@@ -114,7 +114,7 @@ test("each thing the contract can be asked to do is read from the contract's own
     Approval: "60% of those voting must agree",
     "Voting stays open": "3d",
     Timelock: "1d",
-    "Spending without a proposal": "up to 250.00 every 1d",
+    "Spending without a proposal": "up to 250.00 in total, across every token, every 1d",
   });
 
   const removal = propose("action_set_member");

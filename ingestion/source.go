@@ -36,6 +36,10 @@ type Record struct {
 	// match on the second pass.
 	OccurredAt time.Time
 
+	// MemoType and Memo are the transaction's memo, empty when it had none or
+	// the source does not report one.
+	MemoType, Memo string
+
 	// Movements are the value changes, usually one.
 	Movements []Movement
 
@@ -55,6 +59,10 @@ type Record struct {
 type Movement struct {
 	From string
 	To   string
+
+	// Counterparty is the other end where this movement is one leg of
+	// something and so leaves From or To empty, as a path payment's legs do.
+	Counterparty string
 
 	// The asset, in Horizon's vocabulary. "native" needs no code or issuer.
 	AssetType   string

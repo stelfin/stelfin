@@ -21,10 +21,10 @@ func (s *Server) handleReclaim(w http.ResponseWriter, r *http.Request) {
 
 	reclaim, err := s.svc.LoadReclaim(r.Context(), scope, hash)
 	if err != nil {
-		s.writeError(w, err)
+		s.writeError(w, r, err)
 		return
 	}
-	s.writeJSON(w, http.StatusOK, map[string]any{
+	s.writeJSON(w, r, http.StatusOK, map[string]any{
 		"address":            reclaim.Address,
 		"destination":        reclaim.Destination,
 		"xdr":                reclaim.XDR,
@@ -57,10 +57,10 @@ func (s *Server) handleReclaimSubmit(w http.ResponseWriter, r *http.Request) {
 	result, err := s.svc.SubmitReclaim(r.Context(), scope, hash, req.SignedXDR,
 		s.cfg.TreasuryAddress, s.cfg.SignFeeBump)
 	if err != nil {
-		s.writeError(w, err)
+		s.writeError(w, r, err)
 		return
 	}
-	s.writeJSON(w, http.StatusOK, map[string]any{
+	s.writeJSON(w, r, http.StatusOK, map[string]any{
 		"address": result.Address,
 		"hash":    result.Hash,
 		"ledger":  result.Ledger,

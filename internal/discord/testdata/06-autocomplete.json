@@ -1,0 +1,20 @@
+{
+  "id": "100000000000000005",
+  "type": 4,
+  "token": "interaction-token",
+  "guild_id": "111111111111111111",
+  "channel_id": "222222222222222222",
+  "data": {
+    "id": "300000000000000005",
+    "name": "send",
+    "options": [
+      {"name": "token", "type": 3, "value": "US", "focused": true}
+    ]
+  },
+  "member": {
+    "user": {"id": "420000000000000004", "bot": false, "username": "frank"},
+    "roles": [],
+    "permissions": "0"
+  },
+  "user": {"id": "420000000000000004", "bot": false, "username": "frank"}
+}

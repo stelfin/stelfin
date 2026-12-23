@@ -57,6 +57,24 @@ type Config struct {
 	// TreasurySeed is the treasury's secret seed. See the warning on Load.
 	TreasurySeed string
 
+	// AnchorDomain is the home domain of the anchor that pays bank accounts.
+	// Empty means payouts are not offered.
+	AnchorDomain string
+	// AnchorCurrency is what bank accounts are paid in, as SEP-38 names it.
+	// Required with AnchorDomain; the other two are passed to the quote.
+	AnchorCurrency, AnchorDeliveryMethod, AnchorCountry string
+	// KMSKey names a Cloud KMS key version that signs as the operator instead
+	// of TreasurySeed. Exactly one of the two is set.
+	KMSKey string
+	// OperatorAddress is the account the KMS key signs for, when it is not the
+	// key's own — after a rotation. Optional.
+	OperatorAddress string
+	// KMSAPIURL, GoogleCredentialsFile and GCEMetadataHost say how to reach the
+	// service and as whom. All optional.
+	KMSAPIURL             string
+	GoogleCredentialsFile string
+	GCEMetadataHost       string
+
 	// WebAuthSeed signs SEP-10 challenges.
 	//
 	// Optional: without it a deployment simply cannot link addresses, and says
@@ -105,7 +123,18 @@ type Config struct {
 	// so this is held to https unless it is this machine — the same bar as the
 	// base URL, for the same reason.
 	TelegramAPIURL string
+	// TelegramPoll switches the Telegram transport from webhooks to getUpdates
+	// long polling so a contributor can try a throwaway bot locally without a
+	// tunnel. Development aid only: refused on the public network and refused
+	// whenever STELFIN_BASE_URL configures a webhook URL.
+	TelegramPoll bool
 
+	// SlackSigningSecret and SlackBotToken configure the Slack transport.
+	// Optional, and required together.
+	SlackSigningSecret string
+	SlackBotToken      string
+	// SlackAPIURL overrides Slack's Web API root, for a proxy or a test.
+	SlackAPIURL string
 	// DiscordPublicKey, DiscordBotToken and DiscordApplicationID configure the
 	// Discord transport. Optional, and required together.
 	//
@@ -205,21 +234,23 @@ const MainnetAcknowledgement = "this deployment moves real funds"
 // Load reads configuration from the environment.
 //
 // TreasurySeed is read from an environment variable, which is the weakest
-// acceptable option and only appropriate for testnet. On mainnet the treasury's
-// signing material belongs in an HSM or KMS and should never be materialised in
-// the process — the server takes a signing *function*, so swapping this for a
-// remote signer is a wiring change, not a redesign.
-func Load() (*Config, error) {
+// acceptable option and only appropriate for testnet. On mainnet set KMSKey
+// instead, so the operator's key is never materialised in the process.
+func Load() (*Config, error) { return load(os.Getenv) }
+
+// load is Load with the environment lookup passed in, so a test can record
+// every name it reads and hold KnownVariables to exactly that set.
+func load(getenv func(string) string) (*Config, error) {
 	var missing []string
 	req := func(key string) string {
-		v := strings.TrimSpace(os.Getenv(key))
+		v := strings.TrimSpace(getenv(key))
 		if v == "" {
 			missing = append(missing, key)
 		}
 		return v
 	}
 	opt := func(key, fallback string) string {
-		if v := strings.TrimSpace(os.Getenv(key)); v != "" {
+		if v := strings.TrimSpace(getenv(key)); v != "" {
 			return v
 		}
 		return fallback
@@ -228,7 +259,7 @@ func Load() (*Config, error) {
 	// reason to fall back: silently starting from zero would skip history the
 	// operator meant to include.
 	optLedger := func(key string) uint32 {
-		v := strings.TrimSpace(os.Getenv(key))
+		v := strings.TrimSpace(getenv(key))
 		if v == "" {
 			return 0
 		}
@@ -248,37 +279,47 @@ func Load() (*Config, error) {
 		// No default. A default would point a mainnet deployment at whatever
 		// endpoint happened to be written here, and an RPC decides what a
 		// contract call is simulated against.
-		SorobanRPCURL:      strings.TrimSpace(os.Getenv("STELFIN_SOROBAN_RPC_URL")),
+		SorobanRPCURL:      strings.TrimSpace(getenv("STELFIN_SOROBAN_RPC_URL")),
 		SorobanStartLedger: optLedger("STELFIN_SOROBAN_START_LEDGER"),
-		TreasurySeed:       req("STELFIN_TREASURY_SEED"),
-		WebAuthSeed:        strings.TrimSpace(os.Getenv("STELFIN_WEBAUTH_SEED")),
-		RelaySeed:          strings.TrimSpace(os.Getenv("STELFIN_RELAY_SEED")),
-		AssetCode:          opt("STELFIN_ASSET_CODE", "USDC"),
-		AssetIssuer:        req("STELFIN_ASSET_ISSUER"),
+		TreasurySeed:       strings.TrimSpace(getenv("STELFIN_TREASURY_SEED")),
+		KMSKey:             strings.TrimSpace(getenv("STELFIN_KMS_KEY")),
+		OperatorAddress:    strings.TrimSpace(getenv("STELFIN_OPERATOR_ADDRESS")),
+		KMSAPIURL:          strings.TrimSpace(getenv("STELFIN_KMS_API_URL")),
 
-		TelegramBotToken:      strings.TrimSpace(os.Getenv("STELFIN_TELEGRAM_BOT_TOKEN")),
-		TelegramWebhookSecret: strings.TrimSpace(os.Getenv("STELFIN_TELEGRAM_WEBHOOK_SECRET")),
-		TelegramAPIURL:        strings.TrimSpace(os.Getenv("STELFIN_TELEGRAM_API_URL")),
+		GoogleCredentialsFile: strings.TrimSpace(getenv("GOOGLE_APPLICATION_CREDENTIALS")),
+		GCEMetadataHost:       strings.TrimSpace(getenv("GCE_METADATA_HOST")),
 
-		DiscordPublicKey:     strings.TrimSpace(os.Getenv("STELFIN_DISCORD_PUBLIC_KEY")),
-		DiscordBotToken:      strings.TrimSpace(os.Getenv("STELFIN_DISCORD_BOT_TOKEN")),
-		DiscordApplicationID: strings.TrimSpace(os.Getenv("STELFIN_DISCORD_APPLICATION_ID")),
+		WebAuthSeed: strings.TrimSpace(getenv("STELFIN_WEBAUTH_SEED")),
+		RelaySeed:   strings.TrimSpace(getenv("STELFIN_RELAY_SEED")),
+		AssetCode:   opt("STELFIN_ASSET_CODE", "USDC"),
+		AssetIssuer: req("STELFIN_ASSET_ISSUER"),
+
+		TelegramBotToken:      strings.TrimSpace(getenv("STELFIN_TELEGRAM_BOT_TOKEN")),
+		TelegramWebhookSecret: strings.TrimSpace(getenv("STELFIN_TELEGRAM_WEBHOOK_SECRET")),
+		TelegramAPIURL:        strings.TrimSpace(getenv("STELFIN_TELEGRAM_API_URL")),
+
+		SlackSigningSecret:   strings.TrimSpace(getenv("STELFIN_SLACK_SIGNING_SECRET")),
+		SlackBotToken:        strings.TrimSpace(getenv("STELFIN_SLACK_BOT_TOKEN")),
+		SlackAPIURL:          strings.TrimSpace(getenv("STELFIN_SLACK_API_URL")),
+		DiscordPublicKey:     strings.TrimSpace(getenv("STELFIN_DISCORD_PUBLIC_KEY")),
+		DiscordBotToken:      strings.TrimSpace(getenv("STELFIN_DISCORD_BOT_TOKEN")),
+		DiscordApplicationID: strings.TrimSpace(getenv("STELFIN_DISCORD_APPLICATION_ID")),
 		ConfirmTokenSecret:   []byte(req("STELFIN_CONFIRM_TOKEN_SECRET")),
-		AnthropicAPIKey:      os.Getenv("ANTHROPIC_API_KEY"),
-		DecoderEffort:        os.Getenv("STELFIN_DECODER_EFFORT"),
-		Decoder:              strings.ToLower(strings.TrimSpace(os.Getenv("STELFIN_DECODER"))),
-		DecoderBaseURL:       strings.TrimSpace(os.Getenv("STELFIN_DECODER_BASE_URL")),
-		DecoderAPIKey:        strings.TrimSpace(os.Getenv("STELFIN_DECODER_API_KEY")),
-		DecoderModel:         strings.TrimSpace(os.Getenv("STELFIN_DECODER_MODEL")),
+		AnthropicAPIKey:      getenv("ANTHROPIC_API_KEY"),
+		DecoderEffort:        getenv("STELFIN_DECODER_EFFORT"),
+		Decoder:              strings.ToLower(strings.TrimSpace(getenv("STELFIN_DECODER"))),
+		DecoderBaseURL:       strings.TrimSpace(getenv("STELFIN_DECODER_BASE_URL")),
+		DecoderAPIKey:        strings.TrimSpace(getenv("STELFIN_DECODER_API_KEY")),
+		DecoderModel:         strings.TrimSpace(getenv("STELFIN_DECODER_MODEL")),
 
-		DiscordAPIURL: strings.TrimSpace(os.Getenv("STELFIN_DISCORD_API_URL")),
-		ReadOnlyFile:  strings.TrimSpace(os.Getenv("STELFIN_READONLY_FILE")),
-		MaxPayment:    strings.TrimSpace(os.Getenv("STELFIN_MAX_PAYMENT")),
-		MaxDaily:      strings.TrimSpace(os.Getenv("STELFIN_MAX_DAILY")),
-		MainnetAck:    strings.TrimSpace(os.Getenv("STELFIN_MAINNET_ACK")),
+		DiscordAPIURL: strings.TrimSpace(getenv("STELFIN_DISCORD_API_URL")),
+		ReadOnlyFile:  strings.TrimSpace(getenv("STELFIN_READONLY_FILE")),
+		MaxPayment:    strings.TrimSpace(getenv("STELFIN_MAX_PAYMENT")),
+		MaxDaily:      strings.TrimSpace(getenv("STELFIN_MAX_DAILY")),
+		MainnetAck:    strings.TrimSpace(getenv("STELFIN_MAINNET_ACK")),
 	}
 
-	if raw := strings.TrimSpace(os.Getenv("STELFIN_CONNECTOR_KEY")); raw != "" {
+	if raw := strings.TrimSpace(getenv("STELFIN_CONNECTOR_KEY")); raw != "" {
 		key, err := hex.DecodeString(raw)
 		if err != nil || len(key) != 32 {
 			return nil, errors.New(
@@ -288,8 +329,8 @@ func Load() (*Config, error) {
 	}
 	// The key itself, or a file holding it. A file is what a secret manager
 	// mounts; the variable is what a platform's dashboard takes.
-	switch inline, path := strings.TrimSpace(os.Getenv("STELFIN_GOOGLE_SERVICE_ACCOUNT")),
-		strings.TrimSpace(os.Getenv("STELFIN_GOOGLE_SERVICE_ACCOUNT_FILE")); {
+	switch inline, path := strings.TrimSpace(getenv("STELFIN_GOOGLE_SERVICE_ACCOUNT")),
+		strings.TrimSpace(getenv("STELFIN_GOOGLE_SERVICE_ACCOUNT_FILE")); {
 	case inline != "" && path != "":
 		return nil, errors.New(
 			"config: set STELFIN_GOOGLE_SERVICE_ACCOUNT or STELFIN_GOOGLE_SERVICE_ACCOUNT_FILE, not both")
@@ -304,7 +345,7 @@ func Load() (*Config, error) {
 		c.GoogleServiceAccount = key
 	}
 
-	switch strings.ToLower(strings.TrimSpace(os.Getenv("STELFIN_CONTRACT_CALLS"))) {
+	switch strings.ToLower(strings.TrimSpace(getenv("STELFIN_CONTRACT_CALLS"))) {
 	case "", "0", "false", "off", "no":
 	case "1", "true", "on", "yes":
 		c.ContractCalls = true
@@ -314,12 +355,20 @@ func Load() (*Config, error) {
 
 	// Parsed strictly. A kill switch that read "ture" as off would be off on
 	// the one day somebody was typing in a hurry.
-	switch strings.ToLower(strings.TrimSpace(os.Getenv("STELFIN_READONLY"))) {
+	switch strings.ToLower(strings.TrimSpace(getenv("STELFIN_READONLY"))) {
 	case "", "0", "false", "off", "no":
 	case "1", "true", "on", "yes":
 		c.ReadOnly = true
 	default:
 		return nil, errors.New("config: STELFIN_READONLY must be true or false")
+	}
+
+	switch strings.ToLower(strings.TrimSpace(getenv("STELFIN_TELEGRAM_POLL"))) {
+	case "", "0", "false", "off", "no":
+	case "1", "true", "on", "yes":
+		c.TelegramPoll = true
+	default:
+		return nil, errors.New("config: STELFIN_TELEGRAM_POLL must be true or false")
 	}
 
 	switch strings.ToLower(opt("STELFIN_NETWORK", "testnet")) {
@@ -331,12 +380,24 @@ func Load() (*Config, error) {
 		return nil, errors.New("config: STELFIN_NETWORK must be testnet or public")
 	}
 
+	c.AnchorDomain = strings.TrimSpace(getenv("STELFIN_ANCHOR_DOMAIN"))
+	c.AnchorCurrency = strings.TrimSpace(getenv("STELFIN_ANCHOR_CURRENCY"))
+	c.AnchorDeliveryMethod = strings.TrimSpace(getenv("STELFIN_ANCHOR_DELIVERY_METHOD"))
+	c.AnchorCountry = strings.TrimSpace(getenv("STELFIN_ANCHOR_COUNTRY"))
+	if c.AnchorDomain != "" && c.AnchorCurrency == "" {
+		return nil, errors.New("config: STELFIN_ANCHOR_DOMAIN needs STELFIN_ANCHOR_CURRENCY, like iso4217:USD")
+	}
+
 	grace, err := time.ParseDuration(opt("STELFIN_SHUTDOWN_GRACE", "20s"))
 	if err != nil {
 		return nil, fmt.Errorf("config: STELFIN_SHUTDOWN_GRACE: %w", err)
 	}
 	c.ShutdownGrace = grace
 
+	if strings.TrimSpace(getenv("STELFIN_TREASURY_SEED")) == "" &&
+		strings.TrimSpace(getenv("STELFIN_KMS_KEY")) == "" {
+		missing = append(missing, "STELFIN_TREASURY_SEED or STELFIN_KMS_KEY")
+	}
 	if len(missing) > 0 {
 		// All of them at once: a deployment is fixed in one pass rather than
 		// one restart per variable.
@@ -354,7 +415,21 @@ func (c *Config) validate() error {
 			"config: STELFIN_CONFIRM_TOKEN_SECRET is %d bytes, want at least 32 — "+
 				"this signs the links that authorise payments", len(c.ConfirmTokenSecret))
 	}
-	if (c.TelegramBotToken == "") != (c.TelegramWebhookSecret == "") {
+	if c.TelegramPoll {
+		if c.IsMainnet() {
+			return errors.New(
+				"config: STELFIN_TELEGRAM_POLL is a local development aid and is refused on the public network")
+		}
+		if c.TelegramBotToken == "" {
+			return errors.New(
+				"config: STELFIN_TELEGRAM_POLL requires STELFIN_TELEGRAM_BOT_TOKEN")
+		}
+		if hasWebhookBaseURL(c.BaseURL) {
+			return errors.New(
+				"config: STELFIN_TELEGRAM_POLL cannot be used with an https STELFIN_BASE_URL " +
+					"(webhook mode) — Telegram does not allow getUpdates while a webhook is configured")
+		}
+	} else if (c.TelegramBotToken == "") != (c.TelegramWebhookSecret == "") {
 		return errors.New(
 			"config: STELFIN_TELEGRAM_BOT_TOKEN and STELFIN_TELEGRAM_WEBHOOK_SECRET " +
 				"must be set together — a bot with no webhook secret cannot " +
@@ -366,7 +441,7 @@ func (c *Config) validate() error {
 				"Telegram does not sign deliveries, so this secret is the only thing "+
 				"authenticating them", n, telegramMinSecretLength)
 	}
-	if (c.HasTelegram() || c.HasDiscord()) && !c.HasWebAuth() {
+	if (c.HasTelegram() || c.HasDiscord() || c.HasSlack()) && !c.HasWebAuth() {
 		// Optional on a deployment nobody can reach, where the signing pages
 		// are all there is. Not optional once somebody can: linking a wallet
 		// and proving a treasury both need it, every payment needs a treasury,
@@ -400,7 +475,7 @@ func (c *Config) validate() error {
 		// The settled decision this implements: an operator key read from the
 		// environment does not start against the public network unless the
 		// operator has said, deliberately, that it should.
-		if c.MainnetAck != MainnetAcknowledgement {
+		if c.TreasurySeed != "" && c.MainnetAck != MainnetAcknowledgement {
 			return fmt.Errorf(
 				"config: STELFIN_NETWORK is public, and this deployment's operator key is "+
 					"read from the environment. Set STELFIN_MAINNET_ACK to %q to start anyway",
@@ -417,6 +492,14 @@ func (c *Config) validate() error {
 				"config: STELFIN_NETWORK is public and STELFIN_HORIZON_URL is still the " +
 					"testnet default; set it to a public-network Horizon")
 		}
+	}
+	if (c.SlackSigningSecret == "") != (c.SlackBotToken == "") {
+		return errors.New(
+			"config: STELFIN_SLACK_SIGNING_SECRET and STELFIN_SLACK_BOT_TOKEN must be set together")
+	}
+	if c.SlackAPIURL != "" && !secureOrLocal(c.SlackAPIURL) {
+		return errors.New(
+			"config: STELFIN_SLACK_API_URL must be https — the bot token is sent to it")
 	}
 	discord := []string{c.DiscordPublicKey, c.DiscordBotToken, c.DiscordApplicationID}
 	set := 0
@@ -441,14 +524,26 @@ func (c *Config) validate() error {
 				ed25519.PublicKeySize)
 		}
 	}
-	if !strkey.IsValidEd25519SecretSeed(c.TreasurySeed) {
+	switch {
+	case c.TreasurySeed == "" && c.KMSKey == "":
+		return errors.New("config: set STELFIN_TREASURY_SEED or STELFIN_KMS_KEY")
+	case c.TreasurySeed != "" && c.KMSKey != "":
+		return errors.New(
+			"config: STELFIN_TREASURY_SEED and STELFIN_KMS_KEY are both set; the operator has one key")
+	case c.TreasurySeed != "" && !strkey.IsValidEd25519SecretSeed(c.TreasurySeed):
 		return errors.New("config: STELFIN_TREASURY_SEED is not a valid Stellar secret seed")
+	case c.OperatorAddress != "" && c.KMSKey == "":
+		return errors.New("config: STELFIN_OPERATOR_ADDRESS only applies with STELFIN_KMS_KEY")
+	case c.OperatorAddress != "" && !strkey.IsValidEd25519PublicKey(c.OperatorAddress):
+		return errors.New("config: STELFIN_OPERATOR_ADDRESS is not a valid Stellar address")
+	case c.KMSAPIURL != "" && !secureOrLocal(c.KMSAPIURL):
+		return errors.New("config: STELFIN_KMS_API_URL must be https — an access token is sent to it")
 	}
 	if c.WebAuthSeed != "" {
 		if !strkey.IsValidEd25519SecretSeed(c.WebAuthSeed) {
 			return errors.New("config: STELFIN_WEBAUTH_SEED is not a valid Stellar secret seed")
 		}
-		if c.WebAuthSeed == c.TreasurySeed {
+		if c.TreasurySeed != "" && c.WebAuthSeed == c.TreasurySeed {
 			return errors.New(
 				"config: STELFIN_WEBAUTH_SEED must not be the treasury key — it signs " +
 					"attacker-chosen material and is the one key here that cannot go " +
@@ -556,6 +651,13 @@ func secureOrLocal(raw string) bool {
 	return false
 }
 
+// hasWebhookBaseURL reports whether baseURL is a public https origin that
+// configures a Telegram webhook URL. Mirrors internal/app's telegramWebhookURL.
+func hasWebhookBaseURL(raw string) bool {
+	u, err := url.Parse(raw)
+	return err == nil && u.Scheme == "https" && u.Host != ""
+}
+
 // telegramMinSecretLength mirrors telegram.MinSecretLength. Duplicated rather
 // than imported so this package keeps depending on nothing but the SDK: config
 // is loaded before any transport is constructed, and a validation failure here
@@ -564,6 +666,9 @@ const telegramMinSecretLength = 32
 
 // HasTelegram reports whether the Telegram transport is configured.
 func (c *Config) HasTelegram() bool { return c.TelegramBotToken != "" }
+
+// HasSlack reports whether the Slack transport is configured.
+func (c *Config) HasSlack() bool { return c.SlackBotToken != "" }
 
 // HasDiscord reports whether the Discord transport is configured.
 func (c *Config) HasDiscord() bool { return c.DiscordPublicKey != "" }
@@ -595,7 +700,9 @@ func (c *Config) Redacted() map[string]any {
 		"soroban_rpc":    c.HasSoroban(),
 		"asset":          c.AssetCode + ":" + c.AssetIssuer,
 		"telegram":       c.HasTelegram(),
+		"telegram_poll":  c.TelegramPoll,
 		"discord":        c.HasDiscord(),
+		"slack":          c.HasSlack(),
 		"web_auth":       c.HasWebAuth(),
 		"decoder_effort": c.DecoderEffort,
 		"decoder":        c.DecoderKind(),

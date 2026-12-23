@@ -130,6 +130,26 @@ test("an offer's price survives as a rational", () => {
   assert.equal(price.value, "7/3", "the price was rendered as a decimal");
 });
 
+test("a muxed destination is shown with the account it belongs to", () => {
+  // Checked against the summary, which a signer reads first and which is not
+  // part of the canonical form the corpus compares.
+  const muxed = "MCATS5YOVB6ROX2WUNKGNQ2MP3GMXDMKSG2O4N5CLX3A6W4PZGZZJ7777777777774ZU2";
+  const account = "GCATS5YOVB6ROX2WUNKGNQ2MP3GMXDMKSG2O4N5CLX3A6W4PZGZZI55U";
+  for (const name of [
+    "payment_muxed",
+    "path_payment_strict_send_muxed",
+    "path_payment_strict_receive_muxed",
+    "account_merge_muxed",
+  ]) {
+    const c = corpus().find((x) => x.name === name);
+    assert.ok(c, `${name} is missing from the corpus`);
+    const op = describe.describeTx(c.xdr, c.network).operations[0];
+    assert.ok(op.summary.includes(`${muxed} (account ${account})`), op.summary);
+    assert.equal(op.fields.find((f) => f.label === "destination").value, muxed);
+    assert.equal(op.fields.find((f) => f.label === "destination account").value, account);
+  }
+});
+
 // The total both implementations must produce for the batch_payroll corpus
 // case.
 //

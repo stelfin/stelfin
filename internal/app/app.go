@@ -26,6 +26,7 @@ import (
 	"github.com/stellar/go-stellar-sdk/keypair"
 	"github.com/stellar/go-stellar-sdk/txnbuild"
 
+	"github.com/stelfin/stelfin/anchor"
 	"github.com/stelfin/stelfin/api"
 	"github.com/stelfin/stelfin/api/intent"
 	"github.com/stelfin/stelfin/chat"
@@ -35,6 +36,7 @@ import (
 	"github.com/stelfin/stelfin/internal/config"
 	"github.com/stelfin/stelfin/internal/discord"
 	"github.com/stelfin/stelfin/internal/money"
+	"github.com/stelfin/stelfin/internal/slack"
 	"github.com/stelfin/stelfin/internal/telegram"
 	"github.com/stelfin/stelfin/ledger"
 	"github.com/stelfin/stelfin/ledger/store"
@@ -46,6 +48,10 @@ import (
 // Run loads configuration from the environment and serves until the process is
 // signalled or the HTTP server fails.
 func Run(log *slog.Logger) error {
+	// Before Load, so a misspelt required variable is named alongside the
+	// "missing" error it causes.
+	warnUnknownVariables(log, os.Environ())
+
 	cfg, err := config.Load()
 	if err != nil {
 		return err
@@ -55,7 +61,7 @@ func Run(log *slog.Logger) error {
 	if cfg.ReadOnly {
 		log.Warn("STELFIN_READONLY is set: nothing will be built or submitted until it is cleared")
 	}
-	if cfg.IsMainnet() {
+	if cfg.IsMainnet() && cfg.KMSKey == "" {
 		// The treasury seed is read from the environment, which is fine for
 		// testnet and not fine for real money. Say so loudly rather than
 		// letting it pass unremarked.
@@ -136,9 +142,13 @@ func Run(log *slog.Logger) error {
 		return err
 	}
 
-	treasury, err := keypair.ParseFull(cfg.TreasurySeed)
+	operator, err := operatorSigner(ctx, cfg, log)
 	if err != nil {
-		return fmt.Errorf("parse treasury seed: %w", err)
+		return err
+	}
+	operatorAddress, err := operator.Address(ctx)
+	if err != nil {
+		return err
 	}
 
 	settle, err := settlement.New(settlement.Config{
@@ -165,12 +175,19 @@ func Run(log *slog.Logger) error {
 	// reply containing an authority link may not be posted where bystanders can
 	// read it, and that rule should not depend on which platforms are enabled.
 	var enabled []chat.Transport
+	var tg *telegram.Transport
 	if cfg.HasTelegram() {
-		tg, err := telegram.New(telegram.Config{
+		webhookURL := telegramWebhookURL(cfg.BaseURL)
+		if cfg.TelegramPoll {
+			webhookURL = ""
+		}
+		var err error
+		tg, err = telegram.New(telegram.Config{
 			Token:         cfg.TelegramBotToken,
 			WebhookSecret: cfg.TelegramWebhookSecret,
 			APIURL:        cfg.TelegramAPIURL,
-			WebhookURL:    telegramWebhookURL(cfg.BaseURL),
+			WebhookURL:    webhookURL,
+			Poll:          cfg.TelegramPoll,
 		})
 		if err != nil {
 			return err
@@ -188,6 +205,18 @@ func Run(log *slog.Logger) error {
 			return err
 		}
 		enabled = append(enabled, dc)
+	}
+	if cfg.HasSlack() {
+		sl, err := slack.New(slack.Config{
+			SigningSecret: cfg.SlackSigningSecret,
+			BotToken:      cfg.SlackBotToken,
+			APIURL:        cfg.SlackAPIURL,
+			Log:           log,
+		})
+		if err != nil {
+			return err
+		}
+		enabled = append(enabled, sl)
 	}
 	transports, err := chat.NewRegistry(cfg.BaseURL, enabled...)
 	if err != nil {
@@ -229,9 +258,33 @@ func Run(log *slog.Logger) error {
 	if !cfg.ContractCalls {
 		log.Info("contract calls are off; the contract commands are not offered")
 	}
-	treasuries, err := contractTreasuriesFor(cfg, treasury, log)
+	treasuries, err := contractTreasuriesFor(cfg, operator, operatorAddress, log)
 	if err != nil {
 		return err
+	}
+
+	var payer *anchor.Client
+	if cfg.AnchorDomain != "" {
+		// The anchor sign-in still signs with the seed, which a key service
+		// deployment does not have.
+		if cfg.KMSKey != "" {
+			return errors.New("bank payouts need STELFIN_TREASURY_SEED: they do not sign through Cloud KMS yet")
+		}
+		operator := keypair.MustParseFull(cfg.TreasurySeed)
+		payer, err = anchor.New(anchor.Config{
+			Domain:            cfg.AnchorDomain,
+			Currency:          cfg.AnchorCurrency,
+			DeliveryMethod:    cfg.AnchorDeliveryMethod,
+			Country:           cfg.AnchorCountry,
+			NetworkPassphrase: cfg.NetworkPassphrase,
+			Account:           operator.Address(),
+			Sign: func(tx *txnbuild.Transaction) (*txnbuild.Transaction, error) {
+				return tx.Sign(cfg.NetworkPassphrase, operator)
+			},
+		})
+		if err != nil {
+			return err
+		}
 	}
 
 	svc, err := api.NewService(pool,
@@ -244,7 +297,7 @@ func Run(log *slog.Logger) error {
 			AssetID:    int16(assetID),
 			Challenges: challenges,
 
-			SponsorAddress: treasury.Address(),
+			SponsorAddress: operatorAddress,
 
 			ReadOnly:      cfg.ReadOnly,
 			ReadOnlyFile:  cfg.ReadOnlyFile,
@@ -253,6 +306,7 @@ func Run(log *slog.Logger) error {
 			Connectors:    connectors,
 			ContractCalls: cfg.ContractCalls,
 			Treasuries:    treasuries,
+			Anchor:        payer,
 		})
 	if err != nil {
 		return err
@@ -283,6 +337,7 @@ func Run(log *slog.Logger) error {
 		Store:   db,
 		Sender:  svc,
 		Admins:  transports,
+		Payouts: svc,
 		Network: networkName(cfg),
 		// What this deployment was not given, so that the commands needing it
 		// are not offered. A command that can only answer "not here" is a dead
@@ -293,6 +348,7 @@ func Run(log *slog.Logger) error {
 			ContractCalls: !cfg.ContractCalls || !cfg.HasSoroban(),
 
 			ContractTreasuries: treasuries == nil,
+			Payouts:            payer == nil,
 		},
 		Logger: log,
 	})
@@ -301,16 +357,12 @@ func Run(log *slog.Logger) error {
 	}
 
 	server, err := api.NewServer(svc, tokens, enrollTokens, linkTokens, api.ServerConfig{
-		BaseURL:         cfg.BaseURL,
-		Handler:         router,
-		Transports:      transports,
-		TreasuryAddress: treasury.Address(),
-		SignFeeBump: func(tx *txnbuild.FeeBumpTransaction) (*txnbuild.FeeBumpTransaction, error) {
-			return tx.Sign(cfg.NetworkPassphrase, treasury)
-		},
-		SignProvision: func(tx *txnbuild.Transaction) (*txnbuild.Transaction, error) {
-			return tx.Sign(cfg.NetworkPassphrase, treasury)
-		},
+		BaseURL:           cfg.BaseURL,
+		Handler:           router,
+		Transports:        transports,
+		TreasuryAddress:   operatorAddress,
+		SignFeeBump:       signFeeBump(operator, cfg.NetworkPassphrase),
+		SignProvision:     signTransaction(operator, cfg.NetworkPassphrase),
 		Approvals:         approveTokens,
 		NetworkPassphrase: cfg.NetworkPassphrase,
 		Assets:            web.Handler(),
@@ -417,7 +469,22 @@ func Run(log *slog.Logger) error {
 	go func() {
 		defer ingesting.Done()
 		prepareTransports(ctx, transports, router.Commands(), prepareBackoffMin, log)
+		if tg != nil && cfg.TelegramPoll && ctx.Err() == nil {
+			log.Warn("STELFIN_TELEGRAM_POLL is enabled: pulling Telegram updates via getUpdates (local development only)")
+			if err := tg.Poll(ctx, func(pctx context.Context, m chat.Inbound) {
+				server.HandleInbound(pctx, chat.Telegram, m)
+			}); err != nil && !errors.Is(err, context.Canceled) {
+				log.Error("telegram polling stopped", "error", err)
+			}
+		}
 	}()
+	if payer != nil {
+		ingesting.Add(1)
+		go func() {
+			defer ingesting.Done()
+			reportPayouts(ctx, svc.PollPayouts, transports.Send, payoutPollInterval, log)
+		}()
+	}
 	go func() {
 		ingesting.Wait()
 		close(ingestDone)

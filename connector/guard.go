@@ -20,8 +20,9 @@ import (
 //
 // What it checks, in this order:
 //
-//  1. that the DAO granted this connector anything at all, on chain, where the
-//     DAO can see it and stelfin cannot alter it;
+//  1. that the DAO granted this connector anything at all, in a statement the
+//     treasury's signers signed, kept with their signatures so that anyone
+//     holding it can check it without taking stelfin's word;
 //  2. that the tool surface the connector is presenting is the one the grant
 //     was issued against;
 //  3. that the capability being used is named in the grant;
@@ -52,10 +53,12 @@ var (
 
 // Grants reports what a DAO has authorised.
 //
-// An interface, so this package neither reads the chain nor knows how. The
-// authority is the on-chain registry; where that is read from is somebody
-// else's problem, and keeping it that way is what lets the import-graph test
-// hold.
+// An interface, so this package neither reads the database nor knows how. The
+// authority is the treasury signers' signatures over the grant's statement,
+// stored with it in connector_grants.signed_xdr. An implementation must answer
+// only with grants that carry them: the guard takes what it is given and does
+// not check signatures itself. Where grants are read from is somebody else's
+// problem, and keeping it that way is what lets the import-graph test hold.
 type Grants interface {
 	// GrantFor returns what an org has authorised for one connector.
 	GrantFor(ctx context.Context, org int64, connector string) (Grant, error)
@@ -126,7 +129,8 @@ func (g *Guard) Propose(
 // The guard's own is in this process, which is right for one instance and
 // wrong for two: each would allow the full rate. A deployment running more than
 // one gives the guard a limiter they share — one that counts in the database,
-// at the cost of a round trip on every call.
+// at the cost of a round trip on every call. That is sharedLimits, in
+// api/connectors.go.
 type Limiter interface {
 	// Allow reports whether one more call is within perHour, and if so
 	// counts it. Zero means never.

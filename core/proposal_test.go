@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stellar/go-stellar-sdk/keypair"
 
@@ -62,6 +63,25 @@ func TestPayOpensAProposalAndHandsOutALink(t *testing.T) {
 	}
 	if open.Kind != "payment" {
 		t.Errorf("kind = %q", open.Kind)
+	}
+}
+
+// TestPayTakesAMuxedAddress: exchanges hand these out as deposit addresses, and
+// the whole of it has to reach the proposal.
+func TestPayTakesAMuxedAddress(t *testing.T) {
+	h := newHarness(t, true)
+	_, tr := proposerIn(t, h, "-420046")
+	const to = "MCATS5YOVB6ROX2WUNKGNQ2MP3GMXDMKSG2O4N5CLX3A6W4PZGZZJ7777777777774ZU2"
+
+	if err := h.handle(t, message("-420046", "pay", "10 to "+to)); err != nil {
+		t.Fatalf("pay: %v", err)
+	}
+	open, ok, err := h.store.OpenProposal(context.Background(), tr.Org, tr.ID)
+	if err != nil || !ok {
+		t.Fatalf("open proposal: %v (found %v)", err, ok)
+	}
+	if !strings.Contains(open.Description, to) {
+		t.Errorf("proposed %q, which does not pay %s", open.Description, to)
 	}
 }
 
@@ -309,6 +329,7 @@ func TestPayRefusesWhatItCannotSend(t *testing.T) {
 		"no destination": payMessage("-420004", "10", ""),
 		"bad amount":     payMessage("-420004", "a lot", keypair.MustRandom().Address()),
 		"zero":           payMessage("-420004", "0", keypair.MustRandom().Address()),
+		"mistyped muxed": payMessage("-420004", "10", "MCATS5YOVB6ROX2WUNKGNQ2MP3GMXDMKSG2O4N5CLX3A6W4PZGZZJ7777777777774ZU3"),
 		"not an account": payMessage("-420004", "10", "CA3D5KRYM6CB7OWQ6TWYRR3Z4T7GNZLKERYNZGGA5SOAOPIFY6YQGAXE"),
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -493,8 +514,112 @@ func TestProposalsLists(t *testing.T) {
 		t.Fatalf("proposals: %v", err)
 	}
 	body := h.out.only(t).Text
-	if !strings.Contains(body, "payment") || !strings.Contains(body, "open") {
+	if !strings.Contains(body, "payment · 10.00 USDC · open") {
 		t.Errorf("listing does not describe the proposal:\n%s", body)
+	}
+}
+
+// latestProposal is the newest proposal in org, for a test that has just made
+// one.
+func latestProposal(t *testing.T, h *harness, org store.Org) store.Proposal {
+	t.Helper()
+	list, err := h.store.Proposals(context.Background(), org.ID, 1)
+	if err != nil || len(list) != 1 {
+		t.Fatalf("proposals: %d, %v", len(list), err)
+	}
+	return list[0]
+}
+
+func TestProposalsWithANumberShowsWhatHappened(t *testing.T) {
+	h := newHarness(t, true)
+	ctx := context.Background()
+	org, _ := proposerIn(t, h, "-420030")
+	if err := h.handle(t, payMessage("-420030", "10", keypair.MustRandom().Address())); err != nil {
+		t.Fatalf("pay: %v", err)
+	}
+	p := latestProposal(t, h, org)
+
+	// bea signs, and the deployment submits it.
+	bea, err := h.store.EnsureMember(ctx, org.ID, chat.Telegram, "4242", "bea")
+	if err != nil {
+		t.Fatalf("bea: %v", err)
+	}
+	var beaIdentity store.IdentityID
+	if err := testPool.QueryRow(ctx, `SELECT id FROM user_identities WHERE org_id = $1 AND member_id = $2`,
+		int64(org.ID), int64(bea.ID)).Scan(&beaIdentity); err != nil {
+		t.Fatalf("bea's identity: %v", err)
+	}
+	signer := keypair.MustRandom().Address()
+	if err := h.store.AddSignature(ctx, org.ID, p.ID, store.ProposalSignature{
+		Signer: signer, Signature: make([]byte, 64), Weight: 1, AddedBy: beaIdentity,
+	}); err != nil {
+		t.Fatalf("sign: %v", err)
+	}
+	if err := h.store.ResolveProposal(ctx, org.ID, p.ID, store.ProposalExecuted, strings.Repeat("ab", 32), "", 0); err != nil {
+		t.Fatalf("resolve: %v", err)
+	}
+
+	for _, args := range []string{fmt.Sprint(p.ID), fmt.Sprintf("#%d", p.ID)} {
+		body := h.say(t, "-420030", "proposals", args)
+		mentions(t, body, fmt.Sprintf("Proposal #%d · payment · executed", p.ID), "Amount: 10",
+			"created by bo", "signed by bea: "+signer, "executed by stelfin")
+		created, signed, executed := strings.Index(body, "created by"), strings.Index(body, "signed by"), strings.Index(body, "executed by")
+		if created >= signed || signed >= executed {
+			t.Errorf("events are not in order:\n%s", body)
+		}
+	}
+
+	// The Discord option says the same thing.
+	m := message("-420030", "proposals", "")
+	m.Options = map[string]string{"id": fmt.Sprint(p.ID)}
+	h.out = &fakeReplier{}
+	if err := h.handle(t, m); err != nil {
+		t.Fatalf("proposals id: %v", err)
+	}
+	mentions(t, h.out.only(t).Text, "signed by bea")
+
+	// Without a number it is the list it always was.
+	mentions(t, h.say(t, "-420030", "proposals", ""), "Recent proposals for")
+	mentions(t, h.say(t, "-420030", "proposals", "twelve"), `I couldn't read "twelve" as a proposal number.`)
+}
+
+func TestEventsThatNameNobodyAreStillSaid(t *testing.T) {
+	for _, c := range []struct {
+		event store.ProposalEvent
+		want  string
+	}{
+		{store.ProposalEvent{Kind: store.EventSigned, ActorName: "bea"}, "bea"},
+		{store.ProposalEvent{Kind: store.EventExpired}, "stelfin"},
+		{store.ProposalEvent{Kind: store.EventExecuted}, "stelfin"},
+		{store.ProposalEvent{Kind: store.EventSigned, Actor: 9}, "someone no longer here"},
+		{store.ProposalEvent{Kind: store.EventCreated}, "someone no longer here"},
+		{store.ProposalEvent{Kind: store.EventCancelled, Detail: "withdrawn by member #5"}, ""},
+	} {
+		if got := eventActor(c.event); got != c.want {
+			t.Errorf("%+v: %q, want %q", c.event, got, c.want)
+		}
+	}
+}
+
+// TestAProposalNumberFromAnotherWorkspaceIsNotThere: a number is not a secret,
+// and somebody in one workspace typing another's must learn nothing from it,
+// not even that it exists.
+func TestAProposalNumberFromAnotherWorkspaceIsNotThere(t *testing.T) {
+	h := newHarness(t, true)
+	proposerIn(t, h, "-420031")
+	theirs, _ := proposerIn(t, h, "-420032")
+	if err := h.handle(t, payMessage("-420032", "10", keypair.MustRandom().Address())); err != nil {
+		t.Fatalf("pay: %v", err)
+	}
+	foreign := latestProposal(t, h, theirs)
+
+	got := h.say(t, "-420031", "proposals", fmt.Sprint(foreign.ID))
+	want := fmt.Sprintf("There's no proposal #%d here.", foreign.ID)
+	if got != want {
+		t.Errorf("another workspace's proposal: %q, want %q", got, want)
+	}
+	if got, want := h.say(t, "-420031", "proposals", "999999999"), "There's no proposal #999999999 here."; got != want {
+		t.Errorf("a missing proposal: %q, want %q", got, want)
 	}
 }
 
@@ -512,7 +637,9 @@ func TestAFailedCommandIsNotSilence(t *testing.T) {
 	h.out = &fakeReplier{}
 
 	h.sender.executeErr = errors.New(`load account GABC: Get "https://horizon.example/accounts/GABC": TLS handshake timeout`)
-	err := h.handle(t, message("-429002", "execute", ""))
+	// The message's request ID, as the server gives it one.
+	ctx := api.WithRequestID(context.Background(), "7f3a2c19d0e4b5a6")
+	err := h.svc.Handle(ctx, message("-429002", "execute", ""), h.out, stubLinker{})
 	if err == nil {
 		t.Fatal("the failure was swallowed; it has to reach the log")
 	}
@@ -521,9 +648,45 @@ func TestAFailedCommandIsNotSilence(t *testing.T) {
 	if !strings.Contains(body, "Nothing was sent or changed") {
 		t.Errorf("reply does not say what state things are in:\n%s", body)
 	}
+	// A reference the person can quote, which finds the line the error is
+	// logged with.
+	if !strings.HasSuffix(body, "Reference: 7f3a2c19") {
+		t.Errorf("reply does not end with the message's reference:\n%s", body)
+	}
 	for _, leak := range []string{"horizon.example", "GABC", "TLS"} {
 		if strings.Contains(body, leak) {
 			t.Errorf("reply leaks %q from the internal error:\n%s", leak, body)
 		}
+	}
+}
+
+func TestProposalsNamesTheTreasuryWhenThereAreSeveral(t *testing.T) {
+	h := newHarness(t, true)
+	org, first := proposerIn(t, h, "-420013")
+	second, err := h.store.LinkTreasury(context.Background(), store.LinkTreasuryParams{
+		Org: org.ID, Kind: store.TreasuryClassic,
+		Address: keypair.MustRandom().Address(), Label: "grants",
+		Low: 1, Medium: 1, High: 1,
+	})
+	if err != nil {
+		t.Fatalf("link treasury: %v", err)
+	}
+	// One that moves none of the deployment's asset, as a trustline does.
+	if _, err := h.store.CreateProposal(context.Background(), store.CreateProposalParams{
+		Org: org.ID, Treasury: second.ID, Kind: "trustline",
+		XDR: "AAAAtrust", Hash: fmt.Sprintf("%064x", 420013), SourceSeq: 1,
+		Description: "trust", Digest: make([]byte, 32),
+		CreatedBy: grantRole(t, h, org, "43", chat.RoleProposer), ExpiresAt: time.Now().Add(time.Hour),
+	}); err != nil {
+		t.Fatalf("create proposal: %v", err)
+	}
+	h.out = &fakeReplier{}
+
+	if err := h.handle(t, message("-420013", "proposals", "")); err != nil {
+		t.Fatalf("proposals: %v", err)
+	}
+	body := h.out.only(t).Text
+	if !strings.Contains(body, "trustline · grants · open") {
+		t.Errorf("listing should name the treasury and no amount (not %s):\n%s", first.Label, body)
 	}
 }

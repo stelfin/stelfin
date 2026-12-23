@@ -38,6 +38,9 @@ const (
 	goldenDest   = "GCATS5YOVB6ROX2WUNKGNQ2MP3GMXDMKSG2O4N5CLX3A6W4PZGZZI55U"
 	goldenIssuer = "GDWUSKGGFDI4FRXK5EBTRECZSVQSSWJHHJOGH6JWG3AUMFFMQ435DIAG"
 	goldenSigner = "GDFJHLAXAUMHA4OWPOB4P7YO72AQR2HMIUYFOXLXE2DZGM633K7HZDQP"
+	// goldenMuxed is goldenDest with the largest id there is, which a renderer
+	// that put it through a float would not give back.
+	goldenMuxed = "MCATS5YOVB6ROX2WUNKGNQ2MP3GMXDMKSG2O4N5CLX3A6W4PZGZZJ7777777777774ZU2"
 )
 
 func goldenClient(t *testing.T) *Client {
@@ -56,15 +59,19 @@ func goldenClient(t *testing.T) *Client {
 // canonical output depends only on the operations.
 func buildGolden(t *testing.T, memo txnbuild.Memo, ops ...txnbuild.Operation) *txnbuild.Transaction {
 	t.Helper()
+	return buildGoldenWithin(t, txnbuild.NewTimebounds(1_700_000_000, 1_700_000_180), memo, ops...)
+}
+
+// buildGoldenWithin is buildGolden with the validity window chosen by the case.
+func buildGoldenWithin(t *testing.T, bounds txnbuild.TimeBounds, memo txnbuild.Memo, ops ...txnbuild.Operation) *txnbuild.Transaction {
+	t.Helper()
 	tx, err := txnbuild.NewTransaction(txnbuild.TransactionParams{
 		SourceAccount:        &txnbuild.SimpleAccount{AccountID: goldenSource, Sequence: 41},
 		IncrementSequenceNum: true,
 		BaseFee:              10_000,
 		Memo:                 memo,
-		Preconditions: txnbuild.Preconditions{
-			TimeBounds: txnbuild.NewTimebounds(1_700_000_000, 1_700_000_180),
-		},
-		Operations: ops,
+		Preconditions:        txnbuild.Preconditions{TimeBounds: bounds},
+		Operations:           ops,
 	})
 	if err != nil {
 		t.Fatalf("build: %v", err)
@@ -155,11 +162,68 @@ func goldenCases(t *testing.T) map[string]*txnbuild.Transaction {
 			Amount: "100", Price: xdr.Price{N: 7, D: 3}, OfferID: 0,
 		}),
 
+		// Buying a fixed amount at a price per unit of what is bought.
+		"manage_buy_offer": buildGolden(t, nil, &txnbuild.ManageBuyOffer{
+			Selling: txnbuild.NativeAsset{}, Buying: usdc(),
+			Amount: "50", Price: xdr.Price{N: 3, D: 7}, OfferID: 0,
+		}),
+
+		// An offer that never takes an existing one at the same price.
+		"create_passive_sell_offer": buildGolden(t, nil, &txnbuild.CreatePassiveSellOffer{
+			Selling: usdc(), Buying: txnbuild.NativeAsset{},
+			Amount: "25.5", Price: xdr.Price{N: 1, D: 4},
+		}),
+
+		// The destination gets an exact amount; the sender's cost is capped,
+		// through two assets on the way.
+		"path_payment_strict_receive": buildGolden(t, nil, &txnbuild.PathPaymentStrictReceive{
+			SendAsset: usdc(), SendMax: "120",
+			Destination: goldenDest, DestAsset: txnbuild.CreditAsset{Code: "EURC", Issuer: goldenSigner},
+			DestAmount: "100",
+			Path: []txnbuild.Asset{
+				txnbuild.NativeAsset{},
+				txnbuild.CreditAsset{Code: "LONGERCODE12", Issuer: goldenIssuer},
+			},
+		}),
+
+		// Funded by the source, with no sponsorship around it.
+		"create_account": buildGolden(t, nil, &txnbuild.CreateAccount{
+			Destination: goldenDest, Amount: "2.5",
+		}),
+
+		// Options that touch no signer: a signer would read a home-domain
+		// change and a threshold change very differently from a new key.
+		"set_options_home_domain": buildGolden(t, nil, &txnbuild.SetOptions{
+			MediumThreshold: &weight,
+			HomeDomain:      &domain,
+		}),
+
+		// A payment valid only inside a window that does not start now: a
+		// day in 2026, so both bounds are pinned and neither is the default.
+		"payment_time_bounds": buildGoldenWithin(t, txnbuild.NewTimebounds(1_767_225_600, 1_767_312_000), nil,
+			&txnbuild.Payment{Destination: goldenDest, Amount: "75", Asset: usdc()},
+		),
+
 		"path_payment_strict_send": buildGolden(t, nil, &txnbuild.PathPaymentStrictSend{
 			SendAsset: usdc(), SendAmount: "100",
 			Destination: goldenDest, DestAsset: txnbuild.NativeAsset{}, DestMin: "230.5",
 			Path: []txnbuild.Asset{txnbuild.NativeAsset{}},
 		}),
+
+		// Muxed destinations: the address the envelope carries and the account
+		// it belongs to are both described, for every operation that can name one.
+		"payment_muxed": buildGolden(t, nil, &txnbuild.Payment{
+			Destination: goldenMuxed, Amount: "10", Asset: usdc(),
+		}),
+		"path_payment_strict_send_muxed": buildGolden(t, nil, &txnbuild.PathPaymentStrictSend{
+			SendAsset: usdc(), SendAmount: "100",
+			Destination: goldenMuxed, DestAsset: txnbuild.NativeAsset{}, DestMin: "230.5",
+		}),
+		"path_payment_strict_receive_muxed": buildGolden(t, nil, &txnbuild.PathPaymentStrictReceive{
+			SendAsset: usdc(), SendMax: "100",
+			Destination: goldenMuxed, DestAsset: txnbuild.NativeAsset{}, DestAmount: "230.5",
+		}),
+		"account_merge_muxed": buildGolden(t, nil, &txnbuild.AccountMerge{Destination: goldenMuxed}),
 
 		"change_trust_removal": buildGolden(t, nil, &txnbuild.ChangeTrust{
 			Line: usdc().MustToChangeTrustAsset(), Limit: "0",

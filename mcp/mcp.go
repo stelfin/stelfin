@@ -42,10 +42,46 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"runtime/debug"
+	"slices"
 )
 
-// Protocol version this server implements.
-const protocolVersion = "2024-11-05"
+// supportedVersions are the protocol revisions this server speaks, oldest
+// first. What it uses of each — initialize, tools/list and tools/call with
+// text content over a plain JSON reply — is the same in all three, which is
+// the same set stelfin's own client accepts (connector/mcpclient/wire.go). A
+// later revision is added here only after reading its changelog for anything
+// a server that claims it must then do.
+var supportedVersions = []string{"2024-11-05", "2025-03-26", "2025-06-18"}
+
+// versionHeader is the header an HTTP client sends on every request after
+// initialize, from revision 2025-06-18.
+const versionHeader = "MCP-Protocol-Version"
+
+// supportsVersion reports whether this server speaks revision v.
+func supportsVersion(v string) bool { return slices.Contains(supportedVersions, v) }
+
+// negotiateVersion is the revision initialize answers with: the one the
+// client asked for when this server speaks it, otherwise the newest it does,
+// which the client may then accept or disconnect from.
+func negotiateVersion(requested string) string {
+	if supportsVersion(requested) {
+		return requested
+	}
+	return supportedVersions[len(supportedVersions)-1]
+}
+
+// serverVersion is this build's own version, for serverInfo: the module
+// version a release is built at, or "dev" for a local build, which reports
+// none. It is never a protocol revision.
+var serverVersion = func() string {
+	if info, ok := debug.ReadBuildInfo(); ok {
+		if v := info.Main.Version; v != "" && v != "(devel)" {
+			return v
+		}
+	}
+	return "dev"
+}()
 
 // JSON-RPC error codes, as the specification numbers them.
 const (
@@ -95,8 +131,10 @@ func ok(id json.RawMessage, result any) response {
 // Tool is one thing an agent may call.
 type Tool struct {
 	Name        string         `json:"name"`
+	Title       string         `json:"title,omitempty"`
 	Description string         `json:"description"`
 	InputSchema map[string]any `json:"inputSchema"`
+	Annotations *Annotations   `json:"annotations,omitempty"`
 
 	// Tier is the lowest token tier that may call this.
 	Tier string `json:"-"`
@@ -104,6 +142,22 @@ type Tool struct {
 	// org the token named — never an org from the request, which would be a
 	// tenancy boundary an agent gets to choose.
 	Run func(ctx callContext) (any, error) `json:"-"`
+}
+
+// Annotations are MCP's hints about what a tool does, for a client deciding how
+// to present it and whether to ask first.
+//
+// They are hints a client may ignore, and they enforce nothing. What actually
+// stops an agent is the tier check in Server.call and there being no tool that
+// moves money.
+//
+// The fields are not omitted when false: a client reads a missing
+// destructiveHint or openWorldHint as true.
+type Annotations struct {
+	ReadOnly    bool `json:"readOnlyHint"`
+	Destructive bool `json:"destructiveHint"`
+	Idempotent  bool `json:"idempotentHint"`
+	OpenWorld   bool `json:"openWorldHint"`
 }
 
 // content is one item of a tool result, in MCP's shape.

@@ -209,7 +209,9 @@
         value:
           limit === 0n
             ? "none"
-            : "up to " + units(limit) + " every " + span(whole(f.spend_window, "u64", "the spending window")),
+            : // One allowance shared by every token, not one per token.
+              "up to " + units(limit) + " in total, across every token, every " +
+              span(whole(f.spend_window, "u64", "the spending window")),
       },
     ];
   }
@@ -467,5 +469,9 @@
     return out;
   }
 
-  return { read, parse, tokens, noteCommitment, units, Refused, NOTE_DOMAIN };
+  // The typed readers, for smartaccount.js: one way to read a value, shared by
+  // both pages' interpreters, rather than a second that could drift from it.
+  const readers = { as, address, whole, amount, struct };
+
+  return { read, parse, tokens, noteCommitment, units, readers, Refused, NOTE_DOMAIN };
 });

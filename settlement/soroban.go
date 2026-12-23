@@ -519,20 +519,17 @@ func (c *Client) BuildRestore(
 	if archived == nil || archived.TransactionData == "" {
 		return nil, errors.New("settlement: nothing to restore")
 	}
-	var data xdr.SorobanTransactionData
-	if err := xdr.SafeUnmarshalBase64(archived.TransactionData, &data); err != nil {
-		return nil, fmt.Errorf("settlement: decode restore footprint: %w", err)
-	}
-	if fee := int64(data.ResourceFee); fee > int64(MaxResourceFee) {
-		return nil, fmt.Errorf("%w: the restore bids %d stroops", ErrResourceFeeTooHigh, fee)
-	}
-	return c.Build(ctx, BuildRequest{
-		Source: source,
-		Operations: []txnbuild.Operation{&txnbuild.RestoreFootprint{
-			Ext: xdr.TransactionExt{V: 1, SorobanData: &data},
-		}},
-		Timeout: timeout,
+	built, err := c.Build(ctx, BuildRequest{
+		Source:     source,
+		Operations: []txnbuild.Operation{&txnbuild.RestoreFootprint{}},
+		Timeout:    timeout,
 	})
+	if err != nil {
+		return nil, err
+	}
+	// The footprint the failed simulation reported is the restore's own, and
+	// Assemble writes it in under the same ceiling as any other.
+	return c.Assemble(built, &Simulation{TransactionData: archived.TransactionData})
 }
 
 // FeeBumpSoroban wraps a signed contract call so that feeAccount pays for it.

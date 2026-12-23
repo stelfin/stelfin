@@ -505,10 +505,15 @@ func (s *Service) DescribeAction(a treasuryabi.Action) string {
 }
 
 // DescribePolicy writes a policy on one line.
+//
+// The spending allowance is said as what it is: one number and one window,
+// shared by every token the treasury holds. A spend of either draws on the same
+// allowance, counted in each token's smallest unit, so it is not a limit per
+// asset and must not read like one.
 func DescribePolicy(p treasuryabi.Policy) string {
 	spend := "no spending without a proposal"
 	if p.SpendLimit != nil && p.SpendLimit.Sign() > 0 {
-		spend = fmt.Sprintf("up to %s without a proposal every %s",
+		spend = fmt.Sprintf("up to %s in total, across every token, without a proposal every %s",
 			TokenAmount(p.SpendLimit), Span(p.SpendWindow))
 	}
 	return fmt.Sprintf(

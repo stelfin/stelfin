@@ -78,7 +78,7 @@ func draftTool() Tool {
 		"properties": map[string]any{
 			"to": map[string]any{
 				"type":        "string",
-				"description": "A Stellar account address (G…). Saved names are not accepted.",
+				"description": "A Stellar account address (G…), or a muxed address (M…). Saved names are not accepted.",
 			},
 			"amount": map[string]any{
 				"type": "string",
@@ -89,7 +89,11 @@ func draftTool() Tool {
 		},
 	}
 	return Tool{
-		Name: "stelfin_draft_payments",
+		Name:  "stelfin_draft_payments",
+		Title: "Draft payments for review",
+		// It writes, but only adds a draft: nothing is changed or removed, and
+		// each call makes another. The draft stays in this deployment.
+		Annotations: &Annotations{},
 		Description: "Draft a payroll for a member of the workspace to review. This creates a draft " +
 			"and nothing else: it is not a proposal, nobody is asked to sign it, and no money " +
 			"moves unless a member proposes it and the treasury's signers sign it. " +

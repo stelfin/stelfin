@@ -86,13 +86,13 @@ const (
 
 // Descriptor is what a connector says about itself.
 type Descriptor struct {
-	// ID is the name a grant is recorded against, matching the symbol in the
-	// on-chain registry.
+	// ID is the name a grant is recorded against, and what the guard looks a
+	// grant up by.
 	ID string
 	// Kind is what it may do.
 	Kind Kind
-	// Capabilities are the named things it offers, and the digest over them is
-	// what the registry pins.
+	// Capabilities are the named things it offers. SurfaceDigest covers them,
+	// with the ID and Kind, and that digest is what a signed grant pins.
 	Capabilities []string
 }
 

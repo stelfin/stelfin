@@ -1,0 +1,10 @@
+{
+  "update_id": 6,
+  "message": {
+    "message_id": 100,
+    "from": {"id": 42, "is_bot": false, "username": "ada"},
+    "chat": {"id": 42, "type": "private"},
+    "text": "mention ada",
+    "entities": [{"type": "text_mention", "offset": 8, "length": 3, "user": {"id": 42, "is_bot": false, "first_name": "Ada"}}]
+  }
+}

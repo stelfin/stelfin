@@ -14,7 +14,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/stellar/go-stellar-sdk/strkey"
 	"github.com/stellar/go-stellar-sdk/txnbuild"
 
 	"github.com/stelfin/stelfin/connector"
@@ -26,6 +25,7 @@ import (
 	"github.com/stelfin/stelfin/ledger"
 	"github.com/stelfin/stelfin/ledger/store"
 	"github.com/stelfin/stelfin/mcp"
+	"github.com/stelfin/stelfin/settlement"
 )
 
 // Connectors: the tools a workspace already uses, reached from here.
@@ -976,7 +976,7 @@ func (s *Service) DraftForAgent(
 	}
 	draft := connector.Draft{ReadAt: time.Now()}
 	for i, line := range lines {
-		if !strkey.IsValidEd25519PublicKey(strings.TrimSpace(line.To)) {
+		if !settlement.ValidDestination(strings.TrimSpace(line.To)) {
 			return mcp.DraftSummary{}, &mcp.InvalidArgument{
 				Message: fmt.Sprintf("payment %d: %q is not a Stellar account address", i+1, line.To),
 			}

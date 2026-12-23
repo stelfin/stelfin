@@ -28,6 +28,7 @@ type Channel string
 const (
 	Telegram Channel = "telegram"
 	Discord  Channel = "discord"
+	Slack    Channel = "slack"
 )
 
 // Valid reports whether c is a channel this build knows.
@@ -36,7 +37,7 @@ const (
 // refusal rather than something that flows onward as an empty string.
 func (c Channel) Valid() bool {
 	switch c {
-	case Telegram, Discord:
+	case Telegram, Discord, Slack:
 		return true
 	}
 	return false

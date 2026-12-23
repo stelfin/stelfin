@@ -14,6 +14,7 @@ import (
 	"github.com/stellar/go-stellar-sdk/keypair"
 	"github.com/stellar/go-stellar-sdk/protocols/horizon/base"
 	"github.com/stellar/go-stellar-sdk/protocols/horizon/operations"
+	"github.com/stellar/go-stellar-sdk/xdr"
 
 	"github.com/stelfin/stelfin/chat"
 	"github.com/stelfin/stelfin/internal/money"
@@ -166,6 +167,45 @@ func TestIngestDeposit(t *testing.T) {
 	must(t, err, "external balance")
 	if ext.Sign() != -1 {
 		t.Errorf("external balance = %s, want negative: value entered the system", ext)
+	}
+}
+
+// TestIngestBooksAMuxedPaymentToItsAccount: the operations are decoded from
+// Horizon's own JSON, because which field holds the account and which the muxed
+// address is the thing being checked.
+func TestIngestBooksAMuxedPaymentToItsAccount(t *testing.T) {
+	f := newFixture(t, nil)
+	stranger := keypair.MustRandom().Address()
+	muxed := func(address string) string {
+		m, err := xdr.MuxedAccountFromAccountId(address, 7)
+		must(t, err, "muxed account")
+		return m.Address()
+	}
+	operation := func(id string, kind xdr.OperationType, extra string) operations.Operation {
+		op, err := operations.UnmarshalOperation(int32(kind), []byte(fmt.Sprintf(`{
+			"id": %q, "paging_token": %q, "transaction_successful": true,
+			"created_at": "2023-11-14T22:13:20Z",
+			"transaction_hash": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+			"asset_type": "credit_alphanum4", "asset_code": "USDC", "asset_issuer": %q, %s
+		}`, id, id, testIssuer, extra)))
+		must(t, err, "decode operation")
+		return op
+	}
+	to := fmt.Sprintf(`"from": %q, "to": %q, "to_muxed": %q, "to_muxed_id": "7"`, stranger, f.userAddr, muxed(f.userAddr))
+	from := fmt.Sprintf(`"from": %q, "from_muxed": %q, "from_muxed_id": "7", "to": %q`, f.userAddr, muxed(f.userAddr), stranger)
+	f.horizon.pages = map[string]operations.OperationsPage{
+		"": page(
+			operation("mx1", xdr.OperationTypePayment, `"amount": "100.0000000", `+to),
+			operation("mx2", xdr.OperationTypePathPaymentStrictSend,
+				`"amount": "20.0000000", "source_amount": "5.0000000", "source_asset_type": "native", `+to),
+			operation("mx3", xdr.OperationTypePayment, `"amount": "30.0000000", `+from),
+		),
+	}
+
+	_, err := f.ing.Once(context.Background(), f.src)
+	must(t, err, "ingest")
+	if got, want := f.balance(t), money.MustParse("90"); got != want {
+		t.Errorf("balance = %s, want %s", got, want)
 	}
 }
 

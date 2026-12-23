@@ -20,6 +20,7 @@ func TestEvaluatePolicy(t *testing.T) {
 	fresh := store.PolicyPayee{Name: "fresh", Address: keypair.MustRandom().Address()}
 	lost := store.PolicyPayee{Name: "lost", Address: keypair.MustRandom().Address()}
 	stranger := keypair.MustRandom().Address()
+	muxed := func(p string) string { return muxedAddress(t, p, 7) }
 	payable := map[string]time.Time{acme.Address: now.Add(-time.Hour), fresh.Address: now.Add(time.Hour)}
 	tiers := []store.PolicyTier{
 		{Above: money.MustParse("1000"), Signers: 2},
@@ -54,6 +55,10 @@ func TestEvaluatePolicy(t *testing.T) {
 		// Listed, with no date: never put in force here, so never payable.
 		{"on the list, with no date", rules(store.OutsideAllow), "10", []string{lost.Address}, 0, chat.RoleNone, &PayeeOnHoldError{}, 0},
 		{"one bad payee in a batch is enough", rules(store.OutsideRefuse), "10", []string{acme.Address, stranger}, 0, chat.RoleNone, ErrPayeeNotListed, 0},
+		// A muxed address is the account it belongs to, in every one of those.
+		{"muxed, on the list", rules(store.OutsideRefuse), "10", []string{muxed(acme.Address)}, 0, chat.RoleNone, nil, 0},
+		{"muxed, still on hold", rules(store.OutsideAllow), "10", []string{muxed(fresh.Address)}, 0, chat.RoleNone, &PayeeOnHoldError{}, 0},
+		{"muxed, off the list", rules(store.OutsideRefuse), "10", []string{muxed(stranger)}, 0, chat.RoleNone, ErrPayeeNotListed, 0},
 		{"no policy asks nothing", store.ApprovalRules{}, "1000000", []string{stranger}, 0, chat.RoleNone, nil, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -116,6 +121,7 @@ func TestNormaliseRules(t *testing.T) {
 		"too many signers":        {Tiers: []store.PolicyTier{{Above: 1, Signers: 21}}},
 		"a negative amount":       {Tiers: []store.PolicyTier{{Above: -1, Signers: 2}}},
 		"not an address":          {Payees: []store.PolicyPayee{{Name: "acme", Address: "GABC"}}},
+		"a muxed address":         {Payees: []store.PolicyPayee{{Name: "acme", Address: muxedAddress(t, a, 7)}}},
 		"a contract address":      {Payees: []store.PolicyPayee{{Name: "acme", Address: "CAAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQC526"}}},
 		"two names alike":         {Payees: []store.PolicyPayee{{Name: "acme", Address: a}, {Name: "ACME", Address: b}}},
 		"one address twice":       {Payees: []store.PolicyPayee{{Name: "acme", Address: a}, {Name: "bolt", Address: a}}},

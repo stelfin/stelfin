@@ -350,10 +350,16 @@ func stroopsOf(v xdr.ScVal) (money.Stroops, error) {
 	return money.Stroops(n.Int64()), nil
 }
 
-// symbolVal and wildcard build the topic filter, which needs pointers.
-func symbolVal(s string) *xdr.ScVal {
+// symbolVal and wildcard build the topic filter. The RPC client takes a topic
+// value as its XDR encoding and a wildcard as a pointer.
+func symbolVal(s string) xdr.ScValView {
 	sym := xdr.ScSymbol(s)
-	return &xdr.ScVal{Type: xdr.ScValTypeScvSymbol, Sym: &sym}
+	raw, err := xdr.ScVal{Type: xdr.ScValTypeScvSymbol, Sym: &sym}.MarshalBinary()
+	if err != nil {
+		// Only a symbol longer than XDR allows, and every caller passes a literal.
+		panic(fmt.Sprintf("ingestion: encode symbol %q: %v", s, err))
+	}
+	return raw
 }
 
 func wildcard() *string {

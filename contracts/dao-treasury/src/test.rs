@@ -142,8 +142,7 @@ fn refused<T: core::fmt::Debug, E: core::fmt::Debug>(
     result: Result<Result<T, E>, Result<Error, soroban_sdk::InvokeError>>,
 ) -> Error {
     result
-        .err()
-        .expect("was not refused")
+        .expect_err("was not refused")
         .expect("refused, but not by the contract")
 }
 
@@ -258,7 +257,7 @@ fn a_treasury_that_could_not_work_cannot_be_created() {
 
     // And the members have to be members.
     assert!(
-        creation_fails(strict(), |env| Vec::new(env)),
+        creation_fails(strict(), Vec::new),
         "created with nobody in it"
     );
     assert!(
@@ -1043,6 +1042,58 @@ fn what_one_member_can_spend_is_bounded_by_what_was_voted() {
     assert_eq!(f.balance(&f.payee), 300);
 }
 
+/// The spend limit is one number and one window, whatever is spent. It is not a
+/// limit per token: a treasury holding two tokens shares one allowance between
+/// them, counted in each token's smallest unit. This pins that, so a change to it
+/// is a decision and not an accident. See issue #15 for the per-token design.
+#[test]
+fn one_spend_window_is_shared_by_every_token() {
+    let f = setup(Policy {
+        spend_limit: 500,
+        spend_window: DAY,
+        ..strict()
+    });
+    f.env.mock_all_auths();
+
+    // A second token in the same treasury, with plenty of it.
+    let other = f
+        .env
+        .register_stellar_asset_contract_v2(Address::generate(&f.env))
+        .address();
+    token::StellarAssetClient::new(&f.env, &other).mint(&f.contract, &1_000_000);
+    let other_balance = |of: &Address| token::Client::new(&f.env, &other).balance(of);
+
+    // 300 of the first token uses 300 of the one allowance.
+    f.client.spend(&f.ada, &f.token, &f.payee, &300);
+    assert_eq!(f.client.spendable(), 200);
+
+    // So 201 of the second token is refused, though none of it has been spent,
+    assert_eq!(
+        refused(f.client.try_spend(&f.bo, &other, &f.payee, &201)),
+        Error::SpendLimitExceeded
+    );
+    assert_eq!(other_balance(&f.payee), 0);
+    // and what is left of the allowance can be spent in either.
+    f.client.spend(&f.bo, &other, &f.payee, &200);
+    assert_eq!(other_balance(&f.payee), 200);
+    assert_eq!(f.client.spendable(), 0);
+    assert_eq!(
+        refused(f.client.try_spend(&f.ada, &f.token, &f.payee, &1)),
+        Error::SpendLimitExceeded
+    );
+
+    // When the window turns over, the one allowance comes back for both.
+    f.at(DAY + 1);
+    assert_eq!(f.client.spendable(), 500);
+    f.client.spend(&f.ada, &other, &f.payee, &500);
+    assert_eq!(
+        refused(f.client.try_spend(&f.ada, &f.token, &f.payee, &1)),
+        Error::SpendLimitExceeded
+    );
+    assert_eq!(f.balance(&f.payee), 300);
+    assert_eq!(other_balance(&f.payee), 700);
+}
+
 /// A spend that did not happen has not used any of the window up.
 #[test]
 fn a_spend_the_treasury_cannot_cover_uses_none_of_the_allowance() {
@@ -1296,4 +1347,585 @@ fn its_values_are_encoded_the_way_the_golden_file_says() {
         ours, golden,
         "the encoding has changed: see the comment on this test"
     );
+}
+
+/// How big a treasury can grow before a call stops fitting in a transaction.
+///
+/// Several paths cost more as a treasury grows: settling a proposal reads and
+/// renews every member's weight, on every vote and on a tally; `bump` renews
+/// every member and every allowed recipient; and the constructor writes one
+/// entry for each of them. Past some size a vote or a `bump` exceeds the
+/// network's per-transaction limits and fails for everyone, and the treasury
+/// cannot then vote to shrink itself either.
+///
+/// These measure each such call and fail if the maximum written in
+/// `docs/architecture.md` ("How big a `dao_treasury` can grow") stops fitting
+/// with the margin given there. The maximum is written there rather than in
+/// `lib.rs` so that writing it down does not change the contract's WASM.
+mod capacity {
+    use super::*;
+
+    /// Stellar's per-transaction limits, from "Resource limits & fees"
+    /// (https://developers.stellar.org/docs/networks/resource-limits-fees, read
+    /// 2026-12-22). They are the same as soroban-sdk 27.0.6's snapshot of the
+    /// Mainnet settings (`InvocationResourceLimits::mainnet()`, 2026-07-10).
+    mod limit {
+        pub const INSTRUCTIONS: i64 = 400_000_000; // tx_max_instructions
+        pub const MEMORY: i64 = 41_943_040; // tx_memory_limit
+        pub const FOOTPRINT: u32 = 400; // tx_max_footprint_entries
+        pub const DISK_READ_ENTRIES: u32 = 200; // tx_max_disk_read_entries
+        pub const DISK_READ_BYTES: u32 = 200_000; // tx_max_disk_read_bytes
+        pub const WRITE_ENTRIES: u32 = 200; // tx_max_write_ledger_entries
+        pub const WRITE_BYTES: u32 = 132_096; // tx_max_write_bytes
+        pub const EVENTS: u32 = 16_384; // tx_max_contract_events_size_bytes
+    }
+
+    /// The most members and allowed recipients, counted together, a treasury
+    /// can hold and still vote, tally and `bump` within the margin.
+    const MAX_HELD: u32 = 192;
+    /// The most founders and recipients, counted together, a treasury can be
+    /// created with. Lower than the above, because the constructor writes an
+    /// entry for each; a treasury grows past it by vote, one entry at a time.
+    const MAX_FOUNDING: u32 = 96;
+
+    /// What one call used, from the test environment's cost estimate.
+    #[derive(Clone, Debug)]
+    struct Cost {
+        call: &'static str,
+        instructions: i64,
+        mem_bytes: i64,
+        /// Ledger entries in the footprint, each counted once: the host counts
+        /// every entry it touches as one read, from memory or from disk, and a
+        /// written entry as a write as well.
+        entries: u32,
+        disk_read_entries: u32,
+        write_entries: u32,
+        disk_read_bytes: u32,
+        write_bytes: u32,
+        events_bytes: u32,
+    }
+
+    fn cost(env: &Env, call: &'static str) -> Cost {
+        let r = env.cost_estimate().resources();
+        Cost {
+            call,
+            instructions: r.instructions,
+            mem_bytes: r.mem_bytes,
+            entries: r.disk_read_entries + r.memory_read_entries,
+            disk_read_entries: r.disk_read_entries,
+            write_entries: r.write_entries,
+            disk_read_bytes: r.disk_read_bytes,
+            write_bytes: r.write_bytes,
+            events_bytes: r.contract_events_size_bytes,
+        }
+    }
+
+    fn find<'c>(costs: &'c [Cost], call: &str) -> &'c Cost {
+        costs.iter().find(|c| c.call == call).expect(call)
+    }
+
+    /// A treasury of `members` members of weight one and `allowed` recipients,
+    /// taken through every call the issue names: setup, propose, the vote that
+    /// settles, execute of a payment, spend, bump, and a tally after voting
+    /// has closed.
+    ///
+    /// The environment's own limit check is off, so that a treasury too big to
+    /// found can still be built here and its later calls measured; the limits
+    /// are checked on what was measured instead. `wasm` runs the release build
+    /// instead of the native contract, which is the only way the virtual
+    /// machine's own cost is counted.
+    fn measure(members: u32, allowed: u32, wasm: Option<&[u8]>) -> std::vec::Vec<Cost> {
+        let env = Env::default();
+        env.cost_estimate().disable_resource_limits();
+        env.cost_estimate().budget().reset_unlimited();
+        env.ledger().set_timestamp(START);
+
+        let people: std::vec::Vec<Address> =
+            (0..members).map(|_| Address::generate(&env)).collect();
+        let mut founders = Vec::new(&env);
+        for p in &people {
+            founders.push_back(member(p, 1));
+        }
+        let mut payable = Vec::new(&env);
+        for _ in 0..allowed {
+            payable.push_back(Address::generate(&env));
+        }
+        let payee = payable.get(0).unwrap();
+        let policy = Policy {
+            spend_limit: 1_000,
+            spend_window: DAY,
+            ..strict()
+        };
+        let args = (policy, founders, payable);
+        let contract = match wasm {
+            Some(code) => env.register(code, args),
+            None => env.register(DaoTreasury, args),
+        };
+        let mut out = std::vec![cost(&env, "setup")];
+
+        let client = DaoTreasuryClient::new(&env, &contract);
+        let token = env
+            .register_stellar_asset_contract_v2(Address::generate(&env))
+            .address();
+        env.mock_all_auths();
+        token::StellarAssetClient::new(&env, &token).mint(&contract, &1_000_000);
+
+        let pay = Action::Pay(Payment {
+            token: token.clone(),
+            to: payee.clone(),
+            amount: 10,
+        });
+        let id = client.propose(&people[0], &pay, &memo(&env));
+        out.push(cost(&env, "propose"));
+
+        // Everyone votes for; the vote that settles it is the one measured.
+        // Every vote before it runs the same settling check over every
+        // member's weight, so none costs less in entries.
+        let mut settling = None;
+        for p in &people {
+            client.vote(p, &id, &true);
+            let voted = cost(&env, "vote (settling)");
+            if client.proposal(&id).status != Status::Open {
+                settling = Some(voted);
+                break;
+            }
+        }
+        out.push(settling.expect("the vote never settled"));
+
+        env.ledger().set_timestamp(START + 2 * DAY + 1);
+        client.execute(&id);
+        out.push(cost(&env, "execute (pay)"));
+
+        client.spend(&people[0], &token, &payee, &10);
+        out.push(cost(&env, "spend"));
+
+        client.bump();
+        out.push(cost(&env, "bump"));
+
+        // A proposal nobody voted on, tallied once voting has closed: the
+        // other path that reads every member's weight.
+        let left = client.propose(&people[0], &pay, &memo(&env));
+        env.ledger().set_timestamp(START + 4 * DAY);
+        client.tally(&left);
+        out.push(cost(&env, "tally (closed)"));
+        out
+    }
+
+    /// Whether a call fits the per-transaction limits divided by `margin`:
+    /// the footprint, writes, bytes and events by `storage`, which the test
+    /// environment counts exactly, and instructions and memory by `compute`, which it
+    /// undercounts for a native contract (no virtual machine).
+    fn fits(c: &Cost, storage: i64, compute: i64) -> Result<(), std::string::String> {
+        let checks: [(&str, i64, i64); 8] = [
+            (
+                "instructions",
+                c.instructions,
+                limit::INSTRUCTIONS / compute,
+            ),
+            ("memory bytes", c.mem_bytes, limit::MEMORY / compute),
+            (
+                "footprint entries",
+                c.entries.into(),
+                i64::from(limit::FOOTPRINT) / storage,
+            ),
+            (
+                "disk read entries",
+                c.disk_read_entries.into(),
+                i64::from(limit::DISK_READ_ENTRIES) / storage,
+            ),
+            (
+                "write entries",
+                c.write_entries.into(),
+                i64::from(limit::WRITE_ENTRIES) / storage,
+            ),
+            (
+                "disk read bytes",
+                c.disk_read_bytes.into(),
+                i64::from(limit::DISK_READ_BYTES) / storage,
+            ),
+            (
+                "write bytes",
+                c.write_bytes.into(),
+                i64::from(limit::WRITE_BYTES) / storage,
+            ),
+            (
+                "event bytes",
+                c.events_bytes.into(),
+                i64::from(limit::EVENTS) / storage,
+            ),
+        ];
+        for (what, used, allowed) in checks {
+            if used > allowed {
+                return Err(std::format!(
+                    "{} uses {used} {what}, over {allowed}",
+                    c.call
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// The margin the documented maxima keep: half of every storage limit and
+    /// a quarter of the compute ones.
+    fn within_margin(c: &Cost) -> Result<(), std::string::String> {
+        fits(c, 2, 4)
+    }
+
+    #[test]
+    fn a_treasury_of_the_documented_size_can_still_vote_tally_and_bump() {
+        let half = MAX_HELD / 2;
+        for (members, allowed) in [(half, half), (MAX_HELD - 1, 1), (1, MAX_HELD - 1)] {
+            for c in measure(members, allowed, None) {
+                if c.call == "setup" {
+                    // Founded bigger than it could be, to stand for a treasury
+                    // that grew by vote: see the founding test below.
+                    continue;
+                }
+                if let Err(why) = within_margin(&c) {
+                    panic!("{members} members and {allowed} recipients: {why}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_treasury_of_the_founding_size_can_be_created() {
+        let half = MAX_FOUNDING / 2;
+        for (members, allowed) in [(MAX_FOUNDING - 1, 1), (half, half), (1, MAX_FOUNDING - 1)] {
+            let costs = measure(members, allowed, None);
+            if let Err(why) = within_margin(find(&costs, "setup")) {
+                panic!("founding {members} members and {allowed} recipients: {why}");
+            }
+        }
+    }
+
+    /// The measurement is not vacuous: what grows with the treasury grows by
+    /// one entry for each member or recipient, and what does not, does not.
+    #[test]
+    fn what_grows_with_a_treasury_grows_by_an_entry_a_head() {
+        let small = measure(3, 1, None);
+        let half = MAX_HELD / 2;
+        let big = measure(half, half, None);
+        let grew = |call: &str| find(&big, call).entries - find(&small, call).entries;
+        let added_members = half - 3;
+        let added_allowed = half - 1;
+
+        assert_eq!(grew("bump"), added_members + added_allowed);
+        assert_eq!(grew("vote (settling)"), added_members);
+        assert_eq!(grew("tally (closed)"), added_members);
+        assert_eq!(grew("setup"), added_members + added_allowed);
+        assert_eq!(
+            find(&big, "setup").write_entries - find(&small, "setup").write_entries,
+            added_members + added_allowed
+        );
+        for call in ["propose", "execute (pay)", "spend"] {
+            assert_eq!(
+                grew(call),
+                0,
+                "{call} should not read more as the treasury grows"
+            );
+        }
+    }
+
+    /// Past the limit, with no margin at all: a treasury of 200 members and
+    /// 200 recipients cannot `bump`, which is the failure these guard against.
+    #[test]
+    fn past_the_limit_a_bump_does_not_fit_at_all() {
+        let costs = measure(200, 200, None);
+        let bump = find(&costs, "bump");
+        assert!(bump.entries > limit::FOOTPRINT, "{bump:?}");
+        assert!(fits(bump, 1, 1).is_err());
+    }
+
+    /// Prints the tables in the pull request for issue #14. Not run by
+    /// default: it measures well past the documented maximum, and with the
+    /// release WASM when it has been built (`make build-contracts`).
+    ///
+    ///   cargo test --manifest-path contracts/Cargo.toml -p dao-treasury \
+    ///     capacity::table -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn table() {
+        let wasm = std::fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../target/wasm32v1-none/release/dao_treasury.wasm"
+        ))
+        .ok();
+        let sizes = [
+            (3, 1),
+            (48, 48),
+            (95, 1),
+            (96, 96),
+            (191, 1),
+            (1, 191),
+            (128, 128),
+            (200, 200),
+        ];
+        for (label, code) in [("native", None), ("wasm", wasm.as_deref())] {
+            if label == "wasm" && code.is_none() {
+                std::println!("no release WASM built; skipping the WASM table");
+                continue;
+            }
+            std::println!("\n{label}\n| members | recipients | call | footprint entries | writes | instructions | memory (bytes) | within margin |");
+            std::println!("|---:|---:|---|---:|---:|---:|---:|---|");
+            for (members, allowed) in sizes {
+                for c in measure(members, allowed, code) {
+                    let verdict = match (within_margin(&c), fits(&c, 1, 1)) {
+                        (Ok(()), _) => "yes".into(),
+                        (Err(why), Ok(())) => std::format!("no: {why}"),
+                        (Err(_), Err(why)) => std::format!("**does not fit**: {why}"),
+                    };
+                    std::println!(
+                        "| {members} | {allowed} | {} | {} | {} | {} | {} | {verdict} |",
+                        c.call,
+                        c.entries,
+                        c.write_entries,
+                        c.instructions,
+                        c.mem_bytes
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// Property tests for the arithmetic that decides whether money moves.
+///
+/// Examples above pin what the authors thought of. These generate treasuries,
+/// policies and histories the authors did not, and hold the contract to small
+/// reference models written here, independently of `src/`. Case counts are kept
+/// modest so `make test-contracts` stays quick in CI.
+mod properties {
+    use super::*;
+    use crate::policy::needed;
+    use proptest::prelude::*;
+
+    /// The share `bps` of `total`, rounded up and never more than `total`,
+    /// computed without the contract's code.
+    fn share(total: u32, bps: u32) -> u32 {
+        let product = total as u128 * bps as u128;
+        product.div_ceil(10_000).min(total as u128) as u32
+    }
+
+    /// How a closed vote decides: quorum against all weight, then approval
+    /// against the weight that voted.
+    fn closed(policy: &Policy, total: u32, yes: u32, no: u32) -> Status {
+        let cast = yes + no;
+        if cast < share(total, policy.quorum_bps) || yes < share(cast, policy.approval_bps) {
+            Status::Rejected
+        } else {
+            Status::Passed
+        }
+    }
+
+    /// Every outcome a closed vote could still reach, given who has not voted:
+    /// each of them for, against, or staying away.
+    fn reachable(policy: &Policy, total: u32, yes: u32, no: u32, waiting: &[u32]) -> (bool, bool) {
+        let (mut pass, mut reject) = (false, false);
+        let ways = 3usize.pow(waiting.len() as u32);
+        for mut way in 0..ways {
+            let (mut y, mut n) = (yes, no);
+            for weight in waiting {
+                match way % 3 {
+                    0 => y += weight,
+                    1 => n += weight,
+                    _ => {}
+                }
+                way /= 3;
+            }
+            match closed(policy, total, y, n) {
+                Status::Passed => pass = true,
+                _ => reject = true,
+            }
+            if pass && reject {
+                break;
+            }
+        }
+        (pass, reject)
+    }
+
+    fn a_treasury(
+    ) -> impl Strategy<Value = (Policy, std::vec::Vec<u32>, std::vec::Vec<(usize, bool)>)> {
+        (2usize..=10)
+            .prop_flat_map(|n| {
+                (
+                    1u32..=10_000,
+                    5_001u32..=10_000,
+                    proptest::collection::vec(1u32..=1_000, n),
+                    Just((0..n).collect::<std::vec::Vec<_>>()).prop_shuffle(),
+                    proptest::collection::vec(any::<bool>(), n),
+                    0..=n,
+                )
+            })
+            .prop_map(
+                |(quorum_bps, approval_bps, weights, order, ballots, voting)| {
+                    let policy = Policy {
+                        quorum_bps,
+                        approval_bps,
+                        ..strict()
+                    };
+                    let votes = order[..voting]
+                        .iter()
+                        .map(|&who| (who, ballots[who]))
+                        .collect();
+                    (policy, weights, votes)
+                },
+            )
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(64))]
+
+        /// Settled before voting closes only when nothing still to be cast
+        /// could change it, and as soon as that is so. If a proposal is no
+        /// longer open, every way the rest could vote or stay away leads a
+        /// closed vote to the same result; while it is open, two of them
+        /// disagree. One left open by every vote is decided at the close
+        /// exactly as the model decides it.
+        #[test]
+        fn settling_early_never_disagrees_with_the_closed_vote(
+            (policy, weights, votes) in a_treasury()
+        ) {
+            let env = Env::default();
+            env.ledger().set_timestamp(START);
+            let people: std::vec::Vec<Address> = weights.iter().map(|_| Address::generate(&env)).collect();
+            let mut members = Vec::new(&env);
+            for (person, weight) in people.iter().zip(&weights) {
+                members.push_back(member(person, *weight));
+            }
+            let payee = Address::generate(&env);
+            let contract = env.register(DaoTreasury, (policy.clone(), members, vec![&env, payee.clone()]));
+            let client = DaoTreasuryClient::new(&env, &contract);
+            let token = env.register_stellar_asset_contract_v2(Address::generate(&env)).address();
+            env.mock_all_auths();
+
+            let total: u32 = weights.iter().sum();
+            prop_assert_eq!(client.total_weight(), total);
+            let id = client.propose(&people[0], &Action::Pay(Payment { token, to: payee, amount: 1 }), &memo(&env));
+
+            let mut voted = std::vec![false; weights.len()];
+            let mut settled = false;
+            for (who, approve) in votes {
+                client.vote(&people[who], &id, &approve);
+                voted[who] = true;
+
+                let p = client.proposal(&id);
+                let waiting: std::vec::Vec<u32> = weights.iter().zip(&voted)
+                    .filter(|(_, done)| !**done).map(|(w, _)| *w).collect();
+                let (can_pass, can_fail) = reachable(&policy, total, p.yes, p.no, &waiting);
+                match p.status {
+                    Status::Open => prop_assert!(can_pass && can_fail,
+                        "left open at {} for, {} against of {}, though only one outcome remains", p.yes, p.no, total),
+                    Status::Passed => prop_assert!(can_pass && !can_fail,
+                        "passed early at {} for, {} against of {}, but a closed vote could reject it", p.yes, p.no, total),
+                    Status::Rejected => prop_assert!(can_fail && !can_pass,
+                        "rejected early at {} for, {} against of {}, but a closed vote could pass it", p.yes, p.no, total),
+                    other => prop_assert!(false, "settled as {:?}", other),
+                }
+                if p.status != Status::Open {
+                    settled = true;
+                    break;
+                }
+            }
+
+            if !settled {
+                let p = client.proposal(&id);
+                env.ledger().set_timestamp(p.closes_at);
+                prop_assert_eq!(client.tally(&id), closed(&policy, total, p.yes, p.no));
+            }
+        }
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(2_048))]
+
+        /// `needed` is the share rounded up: never short of it, never more than
+        /// one over it, never more than the whole, and never less for a higher
+        /// threshold.
+        #[test]
+        fn needed_is_the_share_rounded_up(total in any::<u32>(), bps in 0u32..=10_000) {
+            let n = needed(total, bps);
+            let exact = total as u64 * bps as u64;
+            prop_assert!(n as u64 * 10_000 >= exact, "needed({}, {}) = {} falls short", total, bps, n);
+            prop_assert!(n <= total);
+            if n > 0 {
+                prop_assert!((n as u64 - 1) * 10_000 < exact, "needed({}, {}) = {} is more than rounding up", total, bps, n);
+            }
+            if bps < 10_000 {
+                prop_assert!(needed(total, bps + 1) >= n);
+            }
+            prop_assert_eq!(n, share(total, bps));
+        }
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(64))]
+
+        /// What members spend alone stays inside the allowance, window by
+        /// window, and a spend that is refused changes nothing at all.
+        ///
+        /// The model keeps the contract's own rule: a window opens at the first
+        /// spend after the last one closed. That allows up to twice the limit in
+        /// any span one window long that straddles two windows, and never more,
+        /// which is checked too.
+        #[test]
+        fn the_spend_window_never_lets_out_more_than_the_limit(
+            limit in 1i128..=1_000,
+            width in 1u64..=DAY,
+            steps in proptest::collection::vec((0u64..=2 * DAY, 1i128..=1_500), 1..30),
+        ) {
+            let f = setup(Policy { spend_limit: limit, spend_window: width, ..strict() });
+            f.env.mock_all_auths();
+
+            let mut now = START;
+            // (start, spent) of the window the model has open, if any.
+            let mut window: Option<(u64, i128)> = None;
+            // Every spend that went through: when, and how much.
+            let mut paid: std::vec::Vec<(u64, i128)> = std::vec::Vec::new();
+
+            for (advance, wanted) in steps {
+                // Advances are scaled to the window, so most steps stay inside
+                // one and some cross into the next.
+                now += advance % (2 * width + 1);
+                f.env.ledger().set_timestamp(now);
+
+                let open = match window {
+                    Some((start, spent)) if now < start + width => (start, spent),
+                    _ => (now, 0),
+                };
+                prop_assert_eq!(f.client.spendable(), limit - open.1);
+
+                let before = (f.balance(&f.contract), f.balance(&f.payee));
+                let result = f.client.try_spend(&f.ada, &f.token, &f.payee, &wanted);
+                if open.1 + wanted <= limit {
+                    prop_assert!(result.is_ok(), "{} refused with {} of {} left", wanted, limit - open.1, limit);
+                    window = Some((open.0, open.1 + wanted));
+                    paid.push((now, wanted));
+                    prop_assert_eq!(f.balance(&f.contract), before.0 - wanted);
+                    prop_assert_eq!(f.balance(&f.payee), before.1 + wanted);
+                } else {
+                    prop_assert_eq!(refused(result), Error::SpendLimitExceeded);
+                    prop_assert_eq!(f.client.spendable(), limit - open.1, "a refused spend used the window");
+                    prop_assert_eq!((f.balance(&f.contract), f.balance(&f.payee)), before);
+                }
+            }
+
+            // Window by window, as the model opened them.
+            let mut start: Option<u64> = None;
+            let mut in_window = 0i128;
+            for &(at, amount) in &paid {
+                if start.is_none_or(|s| at >= s + width) {
+                    start = Some(at);
+                    in_window = 0;
+                }
+                in_window += amount;
+                prop_assert!(in_window <= limit, "{} spent in one window with a limit of {}", in_window, limit);
+            }
+            // And in any span one window long, never more than two windows' worth.
+            for &(from, _) in &paid {
+                let span: i128 = paid.iter().filter(|(at, _)| *at >= from && *at < from + width).map(|(_, a)| a).sum();
+                prop_assert!(span <= 2 * limit, "{} spent within {}s with a limit of {}", span, width, limit);
+            }
+        }
+    }
 }

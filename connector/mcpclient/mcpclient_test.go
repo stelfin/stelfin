@@ -1003,7 +1003,7 @@ func TestTheClientReadsAndCannotPropose(t *testing.T) {
 	}
 }
 
-// grants is a registry holding one grant.
+// grants is a stand-in for the store of signed grants, holding one.
 type grants struct{ grant connector.Grant }
 
 func (g grants) GrantFor(context.Context, int64, string) (connector.Grant, error) {

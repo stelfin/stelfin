@@ -107,6 +107,9 @@ type Config struct {
 	Store  *store.Store
 	Sender Sender
 	Admins Admins
+	// Payouts pays bank accounts. Nil unless an anchor is configured, and
+	// then Unavailable.Payouts hides the command.
+	Payouts Payouts
 	// Network is the network new orgs are created on, matching the platform
 	// org. A tenant is bound to one for its lifetime.
 	Network string
@@ -137,13 +140,16 @@ type Unavailable struct {
 	// ContractTreasuries: no Soroban RPC, or no treasury code uploaded to the
 	// network this deployment runs on.
 	ContractTreasuries bool
+	// Payouts: no anchor is configured.
+	Payouts bool
 }
 
 // lacks reports whether any capability in needs is missing.
 func (u Unavailable) lacks(needs capability) bool {
 	return needs&needsConnectors != 0 && u.Connectors ||
 		needs&needsContractCalls != 0 && u.ContractCalls ||
-		needs&needsSoroban != 0 && u.ContractTreasuries
+		needs&needsSoroban != 0 && u.ContractTreasuries ||
+		needs&needsPayouts != 0 && u.Payouts
 }
 
 // Service routes inbound messages.
@@ -154,6 +160,7 @@ type Service struct {
 	challenges  *identity.Challenges
 	network     string
 	unavailable Unavailable
+	payouts     Payouts
 	log         *slog.Logger
 	commands    map[string]*command
 	catalog     []chat.Command
@@ -183,6 +190,7 @@ func New(cfg Config) (*Service, error) {
 		challenges:  cfg.Sender.Challenges(),
 		network:     cfg.Network,
 		unavailable: cfg.Unavailable,
+		payouts:     cfg.Payouts,
 		log:         log,
 	}
 	s.registerCommands()

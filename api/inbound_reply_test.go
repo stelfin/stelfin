@@ -57,7 +57,7 @@ func TestAPanickingHandlerDoesNotTakeTheServerDown(t *testing.T) {
 	if len(sent) != 1 {
 		t.Fatalf("sent %d replies after a panic, want 1", len(sent))
 	}
-	if got := sent[0].Reply.Text; got != inboundFailedReply {
+	if got := sent[0].Reply.Text; !isFailureNotice(got) {
 		t.Errorf("reply = %q, want the failure notice", got)
 	}
 	if strings.Contains(sent[0].Reply.Text, "nil map") {
@@ -79,7 +79,7 @@ func TestAFailureThatSaidNothingIsReported(t *testing.T) {
 	srv.handleInbound(t.Context(), chat.Telegram, command("whoami"))
 
 	sent := fake.Sent()
-	if len(sent) != 1 || sent[0].Reply.Text != inboundFailedReply {
+	if len(sent) != 1 || !isFailureNotice(sent[0].Reply.Text) {
 		t.Fatalf("sent = %+v, want one failure notice", sent)
 	}
 	if strings.Contains(sent[0].Reply.Text, "10.0.0.7") {
@@ -163,7 +163,7 @@ func TestADirectMessageThatFailsIsAnswered(t *testing.T) {
 	m.Conversation.IsDM = true
 	srv.handleInbound(t.Context(), chat.Telegram, m)
 
-	if sent := fake.Sent(); len(sent) != 1 || sent[0].Reply.Text != inboundFailedReply {
+	if sent := fake.Sent(); len(sent) != 1 || !isFailureNotice(sent[0].Reply.Text) {
 		t.Fatalf("sent = %+v, want one failure notice", sent)
 	}
 }

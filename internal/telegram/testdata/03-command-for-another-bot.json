@@ -1,0 +1,12 @@
+{
+  "update_id": 3,
+  "message": {
+    "message_id": 100,
+    "from": {"id": 42, "is_bot": false, "username": "ada"},
+    "chat": {"id": -1001234567890, "type": "supergroup"},
+    "text": "/start@otherbot",
+    "entities": [
+      {"type": "bot_command", "offset": 0, "length": 15}
+    ]
+  }
+}

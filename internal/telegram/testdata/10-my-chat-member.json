@@ -1,0 +1,7 @@
+{
+  "update_id": 10,
+  "my_chat_member": {
+    "chat": {"id": -1001234567890, "type": "group"},
+    "new_chat_member": {"id": 555000001, "is_bot": false, "username": "ada"}
+  }
+}
