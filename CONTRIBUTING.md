@@ -11,6 +11,10 @@ for a typical web app — read this before opening a pull request.
   the checks it has, and what tradeoffs were accepted on purpose rather than by
   accident. A change that looks like a simplification is often reopening a
   question already settled there.
+- Read [docs/threat-model.md](docs/threat-model.md) if your change touches any
+  trust boundary (webhooks, decoder/intent verification, signing pages,
+  submission, RPC/Horizon responses, connectors, or MCP tokens) — it maps each
+  boundary to the controls and tests that enforce it.
 - Read the [Code of Conduct](CODE_OF_CONDUCT.md). All participation is expected
   to follow it.
 - Open an issue before starting non-trivial work, so the approach can be agreed

@@ -263,6 +263,7 @@ rather than an error.
 | -------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
 | [docs/running-locally.md](docs/running-locally.md) | Running it on a laptop, connecting a Telegram bot, and the flow command by command. |
 | [docs/architecture.md](docs/architecture.md) | The seams, the data model, the build sequence — and everything still left to do. |
+| [docs/threat-model.md](docs/threat-model.md) | Assets, actors, trust boundaries (STRIDE), enforcing code and tests, and accepted risks. |
 
 ## Contributing
 

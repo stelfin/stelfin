@@ -25,8 +25,9 @@ fix unless you would rather we did not.
 
 ## What is in scope
 
-The properties [docs/architecture.md](docs/architecture.md) says stelfin holds. A
-break in any of these is a vulnerability:
+The properties [docs/architecture.md](docs/architecture.md) says stelfin holds,
+and the trust boundaries mapped in [docs/threat-model.md](docs/threat-model.md).
+A break in any of these is a vulnerability:
 
 - **Custody.** The bot never holds a member's key. Anything that lets the server,
   the operator key, or a chat message sign for a member is in scope.
