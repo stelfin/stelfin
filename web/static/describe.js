@@ -417,7 +417,8 @@
             : op.type === "createPassiveSellOffer"
               ? "Passively sell"
               : "Sell";
-        const amount = normalizeAmount(op.amount);
+        // A buy offer decodes its amount as buyAmount, not amount.
+        const amount = normalizeAmount(op.type === "manageBuyOffer" ? op.buyAmount : op.amount);
         const selling = describeAsset(op.selling);
         const buying = describeAsset(op.buying);
         const rate = priceOf(rawOp);

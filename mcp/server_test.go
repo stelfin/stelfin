@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -413,8 +414,249 @@ func TestMalformedRequestsAreRefused(t *testing.T) {
 		t.Fatalf("reply = %+v", out)
 	}
 
-	// A request claiming the wrong protocol version is refused too.
 	if got := f.rpc(t, f.read, "tools/list", nil); got.Error != nil {
 		t.Fatalf("a well-formed request failed: %+v", got.Error)
+	}
+}
+
+// postWithVersion sends one request carrying an MCP-Protocol-Version header,
+// and returns the HTTP status and, when the reply is JSON-RPC, the reply.
+func (f *fixture) postWithVersion(t *testing.T, method, version string) (int, response) {
+	t.Helper()
+	encoded, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": method})
+	req, _ := http.NewRequest(http.MethodPost, f.server.URL+"/mcp", bytes.NewReader(encoded))
+	req.Header.Set("Authorization", "Bearer "+f.read)
+	req.Header.Set(versionHeader, version)
+	resp, err := f.server.Client().Do(req)
+	if err != nil {
+		t.Fatalf("do: %v", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	var out response
+	if resp.StatusCode == http.StatusOK {
+		if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+			t.Fatalf("decode: %v", err)
+		}
+	}
+	return resp.StatusCode, out
+}
+
+// TestInitializeNegotiatesTheProtocolVersion: the lifecycle has the server
+// answer with the client's revision when it speaks it, and with its newest
+// otherwise, so a client offering something newer can decide for itself.
+func TestInitializeNegotiatesTheProtocolVersion(t *testing.T) {
+	f := newFixture(t)
+	negotiated := func(params any) (string, string) {
+		t.Helper()
+		resp := f.rpc(t, f.read, "initialize", params)
+		if resp.Error != nil {
+			t.Fatalf("initialize: %+v", resp.Error)
+		}
+		encoded, _ := json.Marshal(resp.Result)
+		var out struct {
+			ProtocolVersion string `json:"protocolVersion"`
+			ServerInfo      struct {
+				Version string `json:"version"`
+			} `json:"serverInfo"`
+		}
+		if err := json.Unmarshal(encoded, &out); err != nil {
+			t.Fatalf("decode: %v", err)
+		}
+		return out.ProtocolVersion, out.ServerInfo.Version
+	}
+
+	newest := supportedVersions[len(supportedVersions)-1]
+	for _, v := range supportedVersions {
+		if got, _ := negotiated(map[string]any{"protocolVersion": v}); got != v {
+			t.Errorf("asked for %s, got %s", v, got)
+		}
+	}
+	for _, params := range []any{
+		map[string]any{"protocolVersion": "2099-01-01"},
+		map[string]any{"protocolVersion": ""},
+		map[string]any{},
+		nil,
+	} {
+		if got, _ := negotiated(params); got != newest {
+			t.Errorf("params %v: got %s, want the newest supported, %s", params, got, newest)
+		}
+	}
+
+	_, server := negotiated(map[string]any{"protocolVersion": newest})
+	if server == "" || supportsVersion(server) {
+		t.Errorf("serverInfo.version = %q; it should be the build's version, not a protocol revision", server)
+	}
+}
+
+// TestTheProtocolVersionHeaderIsChecked: from 2025-06-18 a client names its
+// revision on every request after initialize, and one this server does not
+// speak is a 400. No header is a client from before the header, and is served.
+func TestTheProtocolVersionHeaderIsChecked(t *testing.T) {
+	f := newFixture(t)
+
+	for _, v := range supportedVersions {
+		if status, out := f.postWithVersion(t, "tools/list", v); status != http.StatusOK || out.Error != nil {
+			t.Errorf("header %s: status %d, reply %+v", v, status, out.Error)
+		}
+	}
+	if status, _ := f.postWithVersion(t, "tools/list", "2099-01-01"); status != http.StatusBadRequest {
+		t.Errorf("an unsupported header got status %d, want 400", status)
+	}
+	if status, _ := f.postWithVersion(t, "ping", "1999-12-31"); status != http.StatusBadRequest {
+		t.Errorf("an unsupported header on ping got status %d, want 400", status)
+	}
+	// initialize is where the revision is agreed, so a header there is not
+	// held against the client.
+	if status, _ := f.postWithVersion(t, "initialize", "2099-01-01"); status != http.StatusOK {
+		t.Errorf("initialize with an unknown header got status %d, want 200", status)
+	}
+	if got := f.rpc(t, f.read, "tools/list", nil); got.Error != nil {
+		t.Errorf("a request with no header failed: %+v", got.Error)
+	}
+}
+
+type nopDrafter struct{}
+
+func (nopDrafter) DraftForAgent(context.Context, ledger.OrgID, int64, []PaymentLine, string) (DraftSummary, error) {
+	return DraftSummary{}, nil
+}
+
+func TestEveryToolSaysWhetherItReads(t *testing.T) {
+	f := newFixture(t)
+	f.mcp.WithDrafter(nopDrafter{})
+	propose, _, err := f.store.IssueMCPToken(context.Background(), f.org.ID, "drafter", store.TierPropose, 0, nil)
+	if err != nil {
+		t.Fatalf("issue token: %v", err)
+	}
+
+	read := map[string]any{"readOnlyHint": true, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false}
+	want := map[string]map[string]any{
+		"stelfin_balances":   {"readOnlyHint": true, "destructiveHint": false, "idempotentHint": true, "openWorldHint": true},
+		"stelfin_treasuries": read,
+		"stelfin_history":    read,
+		"stelfin_proposals":  read,
+		"stelfin_draft_payments": {
+			"readOnlyHint": false, "destructiveHint": false, "idempotentHint": false, "openWorldHint": false,
+		},
+	}
+
+	for token, count := range map[string]int{f.read: 4, propose: 5} {
+		reply := f.rpc(t, token, "tools/list", nil)
+		encoded, err := json.Marshal(reply.Result)
+		if err != nil {
+			t.Fatalf("encode: %v", err)
+		}
+		var listed struct {
+			Tools []struct {
+				Name        string         `json:"name"`
+				Title       string         `json:"title"`
+				Annotations map[string]any `json:"annotations"`
+			} `json:"tools"`
+		}
+		if err := json.Unmarshal(encoded, &listed); err != nil {
+			t.Fatalf("decode: %v", err)
+		}
+		if len(listed.Tools) != count {
+			t.Fatalf("listed %d tools, want %d", len(listed.Tools), count)
+		}
+		for _, tool := range listed.Tools {
+			if tool.Title == "" {
+				t.Errorf("%s has no title", tool.Name)
+			}
+			if !maps.Equal(tool.Annotations, want[tool.Name]) {
+				t.Errorf("%s annotations = %v, want %v", tool.Name, tool.Annotations, want[tool.Name])
+			}
+		}
+	}
+}
+
+func TestAnUndeclaredArgumentIsRefused(t *testing.T) {
+	f := newFixture(t)
+
+	for _, tc := range []struct {
+		tool string
+		args map[string]any
+	}{
+		{"stelfin_history", map[string]any{"limit": 5, "org": 2}},
+		{"stelfin_balances", map[string]any{"org": 2}},
+	} {
+		text, isError := f.callTool(t, f.read, tc.tool, tc.args)
+		if !isError || !strings.Contains(text, `unknown argument "org"`) {
+			t.Errorf("%s: isError = %v, text = %q", tc.tool, isError, text)
+		}
+	}
+
+	if text, isError := f.callTool(t, f.read, "stelfin_history", map[string]any{"limit": 5}); isError {
+		t.Errorf("declared arguments were refused: %s", text)
+	}
+
+	long := strings.Repeat("x", 500)
+	text, isError := f.callTool(t, f.read, "stelfin_balances", map[string]any{long: 1})
+	if !isError || len(text) > 100 {
+		t.Errorf("a long name was not capped: isError = %v, %d bytes", isError, len(text))
+	}
+}
+
+func TestAToolIsNotRunWithAnUndeclaredArgument(t *testing.T) {
+	f := newFixture(t)
+	ran := false
+	f.mcp.tools["stelfin_probe"] = Tool{
+		Name:        "stelfin_probe",
+		InputSchema: schema(nil, nil),
+		Tier:        store.TierRead,
+		Run: func(callContext) (any, error) {
+			ran = true
+			return map[string]any{}, nil
+		},
+	}
+
+	if _, isError := f.callTool(t, f.read, "stelfin_probe", map[string]any{"extra": true}); !isError || ran {
+		t.Errorf("isError = %v, ran = %v", isError, ran)
+	}
+}
+
+func TestNotificationsReturnAcceptedWithEmptyBody(t *testing.T) {
+	f := newFixture(t)
+
+	for _, method := range []string{"notifications/initialized", "notifications/cancelled"} {
+		payload := fmt.Sprintf(`{"jsonrpc":"2.0","method":%q}`, method)
+		req, err := http.NewRequest(http.MethodPost, f.server.URL+"/mcp", strings.NewReader(payload))
+		if err != nil {
+			t.Fatalf("request: %v", err)
+		}
+		req.Header.Set("Authorization", "Bearer "+f.read)
+		resp, err := f.server.Client().Do(req)
+		if err != nil {
+			t.Fatalf("do %s: %v", method, err)
+		}
+		body, err := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		if err != nil {
+			t.Fatalf("read %s: %v", method, err)
+		}
+		if resp.StatusCode != http.StatusAccepted {
+			t.Errorf("%s: status = %d, want %d", method, resp.StatusCode, http.StatusAccepted)
+		}
+		if len(body) != 0 {
+			t.Errorf("%s: body = %q, want empty", method, body)
+		}
+	}
+
+	// ping with an id is still a request and echoes that id.
+	reply := f.rpc(t, f.read, "ping", nil)
+	if reply.Error != nil || string(reply.ID) != "1" {
+		t.Fatalf("ping reply = %+v", reply)
+	}
+
+	// Unauthorised notification still returns 401 before parsing.
+	req, _ := http.NewRequest(http.MethodPost, f.server.URL+"/mcp",
+		strings.NewReader(`{"jsonrpc":"2.0","method":"notifications/initialized"}`))
+	resp, err := f.server.Client().Do(req)
+	if err != nil {
+		t.Fatalf("unauth do: %v", err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("unauth notification status = %d, want %d", resp.StatusCode, http.StatusUnauthorized)
 	}
 }

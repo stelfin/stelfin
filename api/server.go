@@ -180,7 +180,7 @@ func (s *Server) Routes() http.Handler {
 		mux.Handle("GET /statement", s.cfg.Assets)
 		mux.Handle("GET /static/", s.cfg.Assets)
 	}
-	return mux
+	return withRequestIDs(mux)
 }
 
 // marketingURL is the product's public front door — a Next.js app deployed
@@ -210,7 +210,7 @@ func (s *Server) handleWebhook(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		// Deliberately terse: an unauthenticated caller learns only that it
 		// failed, not which check it failed.
-		s.log.Warn("webhook delivery refused", "channel", channel, "error", err)
+		s.logFor(r.Context()).Warn("webhook delivery refused", "channel", channel, "error", err)
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return
 	}
@@ -220,7 +220,7 @@ func (s *Server) handleWebhook(w http.ResponseWriter, r *http.Request) {
 		// It authenticated, so it came from the platform — a shape we cannot
 		// read is our problem to fix, not a request to reject. Acknowledge so
 		// the platform stops retrying something a retry will not fix.
-		s.log.Error("unparseable webhook delivery", "channel", channel, "error", err)
+		s.logFor(r.Context()).Error("unparseable webhook delivery", "channel", channel, "error", err)
 		w.WriteHeader(http.StatusOK)
 		return
 	}
@@ -255,11 +255,21 @@ func (s *Server) handleReady(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), readyTimeout)
 	defer cancel()
 	if err := s.svc.Ready(ctx); err != nil {
-		s.log.Warn("not ready", "error", err)
+		s.logFor(r.Context()).Warn("not ready", "error", err)
 		http.Error(w, "not ready", http.StatusServiceUnavailable)
 		return
 	}
 	w.WriteHeader(http.StatusOK)
+}
+
+// HandleInbound runs one already-parsed inbound message through the same
+// handler and reply path used by webhooks, bounded by inboundTimeout.
+// Used by local-development transports (such as Telegram long polling) that
+// pull updates directly rather than receiving HTTP webhooks.
+func (s *Server) HandleInbound(ctx context.Context, channel chat.Channel, m chat.Inbound) {
+	msgCtx, cancel := context.WithTimeout(ctx, inboundTimeout)
+	defer cancel()
+	s.handleInbound(msgCtx, channel, m)
 }
 
 // handleInbound runs one message through the handler and makes sure the person
@@ -271,14 +281,18 @@ func (s *Server) handleReady(w http.ResponseWriter, r *http.Request) {
 // with it: every other conversation in flight, for one message nobody
 // anticipated.
 func (s *Server) handleInbound(ctx context.Context, channel chat.Channel, m chat.Inbound) {
+	// Each message gets an ID of its own: one delivery can carry several, and
+	// the reference a person quotes has to find their message's lines alone.
+	ctx = WithRequestID(ctx, newRequestID())
+	log := s.logFor(ctx)
 	out := &answering{next: s.cfg.Transports}
 
 	defer func() {
 		if p := recover(); p != nil {
-			s.log.Error("inbound message panicked",
+			log.Error("inbound message panicked",
 				"channel", channel, "dedupe_id", m.DedupeID,
 				"panic", fmt.Sprint(p), "stack", string(debug.Stack()))
-			s.sayItFailed(ctx, out, m, inboundFailedReply)
+			s.sayItFailed(ctx, out, m, inboundFailedReply(ctx))
 		}
 	}()
 
@@ -286,7 +300,7 @@ func (s *Server) handleInbound(ctx context.Context, channel chat.Channel, m chat
 	if err != nil {
 		// Logged, not retried: the message is already claimed, and
 		// replaying it would risk a second confirmation.
-		s.log.Error("inbound message failed",
+		log.Error("inbound message failed",
 			"channel", channel, "dedupe_id", m.DedupeID, "error", err)
 	}
 
@@ -294,7 +308,7 @@ func (s *Server) handleInbound(ctx context.Context, channel chat.Channel, m chat
 	case out.answered():
 		// The handler spoke for itself.
 	case err != nil && owedAnAnswer(m):
-		s.sayItFailed(ctx, out, m, inboundFailedReply)
+		s.sayItFailed(ctx, out, m, inboundFailedReply(ctx))
 	case m.Conversation.InteractionToken != "":
 		// Handled, and deliberately without a word. That is right for a
 		// message in a group and wrong for an interaction: the platform has
@@ -315,8 +329,14 @@ func owedAnAnswer(m chat.Inbound) bool {
 
 // inboundFailedReply is what somebody is told when their message failed before
 // anything could answer it. Nothing of the error goes in it: an error can carry
-// addresses, SQL and upstream URLs.
-const inboundFailedReply = "Something went wrong on my side, so I stopped. " +
+// addresses, SQL and upstream URLs. What it does carry is the start of the
+// message's request ID, which finds the log lines and tells an attacker
+// nothing.
+func inboundFailedReply(ctx context.Context) string {
+	return WithReference(ctx, inboundFailedText)
+}
+
+const inboundFailedText = "Something went wrong on my side, so I stopped. " +
 	"Nothing was sent or changed — please try that again in a moment."
 
 // inboundNothingReply closes an interaction that needed no answer.
@@ -330,7 +350,7 @@ func (s *Server) sayItFailed(ctx context.Context, out *answering, m chat.Inbound
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), inboundReplyTimeout)
 	defer cancel()
 	if err := out.Send(ctx, m.Conversation, m.Actor, chat.Reply{Text: text, Ephemeral: true}); err != nil {
-		s.log.Error("could not tell the sender their message failed",
+		s.logFor(ctx).Error("could not tell the sender their message failed",
 			"dedupe_id", m.DedupeID, "error", err)
 	}
 }
@@ -387,10 +407,10 @@ func (s *Server) handleConfirm(w http.ResponseWriter, r *http.Request) {
 
 	confirmation, err := s.svc.LoadConfirmation(r.Context(), scope, hash)
 	if err != nil {
-		s.writeError(w, err)
+		s.writeError(w, r, err)
 		return
 	}
-	s.writeJSON(w, http.StatusOK, map[string]any{
+	s.writeJSON(w, r, http.StatusOK, map[string]any{
 		"hash":             confirmation.Hash,
 		"xdr":              confirmation.XDR,
 		"amount":           confirmation.AmountDisplay,
@@ -431,7 +451,7 @@ func (s *Server) handleSubmit(w http.ResponseWriter, r *http.Request) {
 	res, err := s.svc.Submit(r.Context(), scope, req.SignedXDR,
 		s.cfg.TreasuryAddress, s.cfg.SignFeeBump)
 	if err != nil {
-		s.writeError(w, err)
+		s.writeError(w, r, err)
 		return
 	}
 	// The token named one transaction; Submit independently authorised the
@@ -444,11 +464,11 @@ func (s *Server) handleSubmit(w http.ResponseWriter, r *http.Request) {
 	// and a warning that is always on is one nobody reads on the day it is
 	// right.
 	if res.InnerHash != "" && hash != "" && res.InnerHash != hash {
-		s.log.Warn("submitted envelope is not the one the token named",
+		s.logFor(r.Context()).Warn("submitted envelope is not the one the token named",
 			"token_hash", hash, "submitted_hash", res.InnerHash, "owner", scope.OwnerRef)
 	}
 
-	s.writeJSON(w, http.StatusOK, map[string]any{
+	s.writeJSON(w, r, http.StatusOK, map[string]any{
 		"hash":          res.Hash,
 		"ledger":        res.Ledger,
 		"already_known": res.AlreadyKnown,
@@ -466,7 +486,7 @@ func (s *Server) authorise(w http.ResponseWriter, r *http.Request) (scope Scope,
 	if err != nil {
 		// Invalid and expired are both 401 to the caller; the distinction is
 		// only in the log.
-		s.log.Warn("confirmation token refused", "error", err)
+		s.logFor(r.Context()).Warn("confirmation token refused", "error", err)
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return Scope{}, "", false
 	}
@@ -497,10 +517,10 @@ func (s *Server) handleEnroll(w http.ResponseWriter, r *http.Request) {
 
 	enrollment, err := s.svc.PrepareEnrollment(r.Context(), scope, req.Address, s.cfg.TreasuryAddress)
 	if err != nil {
-		s.writeError(w, err)
+		s.writeError(w, r, err)
 		return
 	}
-	s.writeJSON(w, http.StatusOK, map[string]any{
+	s.writeJSON(w, r, http.StatusOK, map[string]any{
 		"address":            enrollment.Address,
 		"xdr":                enrollment.XDR,
 		"network_passphrase": enrollment.NetworkPassphrase,
@@ -532,10 +552,10 @@ func (s *Server) handleEnrollSubmit(w http.ResponseWriter, r *http.Request) {
 	res, err := s.svc.SubmitEnrollment(r.Context(), scope, req.SignedXDR,
 		s.cfg.TreasuryAddress, s.cfg.SignProvision)
 	if err != nil {
-		s.writeError(w, err)
+		s.writeError(w, r, err)
 		return
 	}
-	s.writeJSON(w, http.StatusOK, map[string]any{
+	s.writeJSON(w, r, http.StatusOK, map[string]any{
 		"address":       res.Address,
 		"hash":          res.Hash,
 		"ledger":        res.Ledger,
@@ -555,10 +575,10 @@ func (s *Server) handleLink(w http.ResponseWriter, r *http.Request) {
 	if id, isSetup := setupTarget(hash); isSetup {
 		row, err := s.svc.ConnectorForSetup(r.Context(), scope, id)
 		if err != nil {
-			s.writeError(w, err)
+			s.writeError(w, r, err)
 			return
 		}
-		s.writeJSON(w, http.StatusOK, map[string]any{
+		s.writeJSON(w, r, http.StatusOK, map[string]any{
 			"purpose": "connector_setup",
 			"connector": map[string]any{
 				"name": row.Name, "kind": row.Kind, "reaches": row.EndpointHost, "ready": row.Ready,
@@ -569,7 +589,7 @@ func (s *Server) handleLink(w http.ResponseWriter, r *http.Request) {
 
 	challenge, err := s.svc.LoadChallenge(r.Context(), scope, hash)
 	if err != nil {
-		s.writeError(w, err)
+		s.writeError(w, r, err)
 		return
 	}
 	body := map[string]any{
@@ -587,7 +607,7 @@ func (s *Server) handleLink(w http.ResponseWriter, r *http.Request) {
 		// the envelope. It is what the signature commits to.
 		body["statement"] = challenge.Statement
 	}
-	s.writeJSON(w, http.StatusOK, body)
+	s.writeJSON(w, r, http.StatusOK, body)
 }
 
 type connectorSetupRequest struct {
@@ -623,10 +643,10 @@ func (s *Server) handleConnectorSetup(w http.ResponseWriter, r *http.Request) {
 	done, err := s.svc.SetUpConnector(r.Context(), scope, id,
 		strings.TrimSpace(req.Endpoint), strings.TrimSpace(req.Credential))
 	if err != nil {
-		s.writeError(w, err)
+		s.writeError(w, r, err)
 		return
 	}
-	s.writeJSON(w, http.StatusOK, map[string]any{
+	s.writeJSON(w, r, http.StatusOK, map[string]any{
 		"name":  done.Connector.Name,
 		"kind":  done.Connector.Kind,
 		"tools": done.Tools,
@@ -660,7 +680,7 @@ func (s *Server) handleLinkSubmit(w http.ResponseWriter, r *http.Request) {
 
 	done, err := s.svc.SubmitChallenge(r.Context(), scope, hash, req.SignedXDR, req.Label)
 	if err != nil {
-		s.writeError(w, err)
+		s.writeError(w, r, err)
 		return
 	}
 
@@ -683,7 +703,7 @@ func (s *Server) handleLinkSubmit(w http.ResponseWriter, r *http.Request) {
 		body["threshold"] = done.Policy.Threshold
 		body["version"] = done.Policy.Policy.Version
 	}
-	s.writeJSON(w, http.StatusOK, body)
+	s.writeJSON(w, r, http.StatusOK, body)
 }
 
 // authoriseLink verifies the link token and reports what it grants.
@@ -695,7 +715,7 @@ func (s *Server) authoriseLink(w http.ResponseWriter, r *http.Request) (scope Sc
 	}
 	scope, hash, err := s.linkTokens.Verify(token)
 	if err != nil {
-		s.log.Warn("link token refused", "error", err)
+		s.logFor(r.Context()).Warn("link token refused", "error", err)
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return Scope{}, "", false
 	}
@@ -725,7 +745,7 @@ func (s *Server) authoriseEnroll(w http.ResponseWriter, r *http.Request) (scope 
 	}
 	scope, err := s.enrollTokens.Verify(token)
 	if err != nil {
-		s.log.Warn("enroll token refused", "error", err)
+		s.logFor(r.Context()).Warn("enroll token refused", "error", err)
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return Scope{}, false
 	}
@@ -742,7 +762,7 @@ func bearer(header string) string {
 
 // writeError maps a domain error onto a status without leaking which check
 // failed to a caller who should not know.
-func (s *Server) writeError(w http.ResponseWriter, err error) {
+func (s *Server) writeError(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
 	case errors.Is(err, ErrNoSuchSend), errors.Is(err, ErrUnknownTransaction), errors.Is(err, ErrNotYours):
 		// Not-found and not-yours are the same response: telling a caller that
@@ -874,16 +894,16 @@ func (s *Server) writeError(w http.ResponseWriter, err error) {
 		http.Error(w, "this account cannot prove control by signature",
 			http.StatusUnprocessableEntity)
 	default:
-		s.log.Error("request failed", "error", err)
+		s.logFor(r.Context()).Error("request failed", "error", err)
 		http.Error(w, "internal error", http.StatusInternalServerError)
 	}
 }
 
-func (s *Server) writeJSON(w http.ResponseWriter, status int, body any) {
+func (s *Server) writeJSON(w http.ResponseWriter, r *http.Request, status int, body any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	if err := json.NewEncoder(w).Encode(body); err != nil {
-		s.log.Error("write response", "error", err)
+		s.logFor(r.Context()).Error("write response", "error", err)
 	}
 }
 

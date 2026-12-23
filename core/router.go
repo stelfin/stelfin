@@ -120,8 +120,9 @@ func (s *Service) Handle(ctx context.Context, m chat.Inbound, out api.Replier, l
 		// who typed the command is told something too: an error that reaches
 		// only the log looks, from the chat, exactly like a bot that is not
 		// there. Nothing of the error itself goes in the reply — it can carry
-		// addresses, SQL and upstream URLs.
-		if replyErr := req.reply(ctx, commandFailedReply); replyErr != nil {
+		// addresses, SQL and upstream URLs. What it carries is a reference to
+		// the message's request ID, which the returned error is logged with.
+		if replyErr := req.reply(ctx, api.WithReference(ctx, commandFailedReply)); replyErr != nil {
 			return fmt.Errorf("%w (and the reply saying so failed: %v)", err, replyErr)
 		}
 		return err

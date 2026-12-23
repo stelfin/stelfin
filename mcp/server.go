@@ -110,6 +110,21 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, fail(req.ID, codeInvalidRequest, "jsonrpc must be 2.0"))
 		return
 	}
+	// After initialize a client names the revision it negotiated on every
+	// request. A revision this server does not speak is refused as the
+	// transport specifies; no header at all is a client from before the header
+	// existed, and is served.
+	if v := r.Header.Get(versionHeader); req.Method != "initialize" && v != "" && !supportsVersion(v) {
+		http.Error(w, "unsupported "+versionHeader+": "+v, http.StatusBadRequest)
+		return
+	}
+
+	// A JSON-RPC message with no id member is a notification. An absent id
+	// leaves req.ID empty, whereas an explicit "id": null unmarshals to "null".
+	if len(req.ID) == 0 {
+		w.WriteHeader(http.StatusAccepted)
+		return
+	}
 
 	writeJSON(w, s.dispatch(r.Context(), token, req))
 }
@@ -133,19 +148,25 @@ func (s *Server) dispatch(
 ) response {
 	switch req.Method {
 	case "initialize":
+		var params struct {
+			ProtocolVersion string `json:"protocolVersion"`
+		}
+		// A missing or malformed params is a client that asked for nothing in
+		// particular, and gets the newest revision.
+		_ = json.Unmarshal(req.Params, &params)
 		return ok(req.ID, map[string]any{
-			"protocolVersion": protocolVersion,
+			"protocolVersion": negotiateVersion(params.ProtocolVersion),
 			// Tools and nothing else. No sampling, no elicitation, no roots:
 			// each of those lets a server ask something of the client's model,
 			// and none is needed to answer questions about a ledger.
 			"capabilities": map[string]any{"tools": map[string]any{}},
 			"serverInfo": map[string]any{
 				"name":    "stelfin",
-				"version": protocolVersion,
+				"version": serverVersion,
 			},
 		})
 
-	case "notifications/initialized", "ping":
+	case "ping":
 		return ok(req.ID, map[string]any{})
 
 	case "tools/list":
@@ -205,11 +226,15 @@ func (s *Server) call(ctx context.Context, token store.MCPToken, req request) re
 		return fail(req.ID, codeMethodNotFound, "no tool %q", params.Name)
 	}
 
-	result, err := tool.Run(callContext{
-		ctx: ctx, org: token.Org, tier: token.Tier,
-		args: args, raw: params.Arguments, token: token.ID,
-		store: s.store, drafter: s.drafter, holdings: s.holdings,
-	})
+	var result any
+	err := checkArguments(tool, args)
+	if err == nil {
+		result, err = tool.Run(callContext{
+			ctx: ctx, org: token.Org, tier: token.Tier,
+			args: args, raw: params.Arguments, token: token.ID,
+			store: s.store, drafter: s.drafter, holdings: s.holdings,
+		})
+	}
 	if err != nil {
 		// A tool failure is reported to the agent as a tool result rather than
 		// a protocol error, which is what MCP asks for — and the message is
@@ -227,6 +252,33 @@ func (s *Server) call(ctx context.Context, token store.MCPToken, req request) re
 		return fail(req.ID, codeInternal, "could not encode the result")
 	}
 	return ok(req.ID, rendered)
+}
+
+// maxEchoedName bounds how much of an argument's name is repeated back. The
+// name is the agent's own text.
+const maxEchoedName = 40
+
+// checkArguments refuses an argument the tool's schema does not declare.
+//
+// Every schema says additionalProperties is false, and this is what makes that
+// true. It is here, not in each tool, so that a new tool cannot forget it.
+func checkArguments(tool Tool, args map[string]any) error {
+	declared, _ := tool.InputSchema["properties"].(map[string]any)
+	var unknown []string
+	for name := range args {
+		if _, ok := declared[name]; !ok {
+			unknown = append(unknown, name)
+		}
+	}
+	if len(unknown) == 0 {
+		return nil
+	}
+	sort.Strings(unknown)
+	name := []rune(unknown[0])
+	if len(name) > maxEchoedName {
+		name = append(name[:maxEchoedName], '…')
+	}
+	return invalidf("unknown argument %q", string(name))
 }
 
 // userFacing decides what an agent is told about a failure.

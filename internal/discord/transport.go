@@ -100,6 +100,10 @@ type Transport struct {
 	apiURL        string
 	http          *http.Client
 	now           func() time.Time
+
+	// sleep waits out a rate limit. A field so a test can observe the wait
+	// instead of sitting through it.
+	sleep func(ctx context.Context, d time.Duration) error
 }
 
 // New returns a Transport.
@@ -138,6 +142,7 @@ func New(cfg Config) (*Transport, error) {
 		apiURL:        strings.TrimSuffix(apiURL, "/"),
 		http:          client,
 		now:           now,
+		sleep:         sleepContext,
 	}, nil
 }
 

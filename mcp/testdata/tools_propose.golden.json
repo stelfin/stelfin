@@ -1,0 +1,134 @@
+[
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true,
+      "readOnlyHint": true
+    },
+    "description": "What the workspace's treasuries hold, per account and asset, read from the network at the moment of the call. Amounts are exact decimal strings, never numbers.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {},
+      "required": [],
+      "type": "object"
+    },
+    "name": "stelfin_balances",
+    "title": "Treasury balances"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "description": "Recent movements in the workspace's ledger, newest first. Amounts are exact decimal strings.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "limit": {
+          "description": "How many rows to return, at most 100.",
+          "maximum": 100,
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
+    "name": "stelfin_history",
+    "title": "Ledger history"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "description": "Recent treasury proposals and where each stands. Reading one does not approve it.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "limit": {
+          "description": "How many proposals to return, at most 50.",
+          "maximum": 50,
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
+    "name": "stelfin_proposals",
+    "title": "Treasury proposals"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "description": "The accounts this workspace has proved control of, and the signing weight each needs to spend.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {},
+      "required": [],
+      "type": "object"
+    },
+    "name": "stelfin_treasuries",
+    "title": "Treasury accounts"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "description": "Draft a payroll for a member of the workspace to review. This creates a draft and nothing else: it is not a proposal, nobody is asked to sign it, and no money moves unless a member proposes it and the treasury's signers sign it. The draft is marked as written by this agent.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "memo": {
+          "description": "One note for the whole payroll, at most 28 bytes. It goes on chain.",
+          "type": "string"
+        },
+        "payments": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "amount": {
+                "description": "An exact decimal amount as a string, like \"1250.50\". Numbers are refused: they would pass through a float.",
+                "type": "string"
+              },
+              "memo": {
+                "type": "string"
+              },
+              "to": {
+                "description": "A Stellar account address (G…). Saved names are not accepted.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "to",
+              "amount"
+            ],
+            "type": "object"
+          },
+          "maxItems": 90,
+          "minItems": 1,
+          "type": "array"
+        }
+      },
+      "required": [
+        "payments"
+      ],
+      "type": "object"
+    },
+    "name": "stelfin_draft_payments",
+    "title": "Draft payments for review"
+  }
+]

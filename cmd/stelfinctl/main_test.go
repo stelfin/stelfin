@@ -9,13 +9,18 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	"github.com/stelfin/stelfin/chat"
 	"github.com/stelfin/stelfin/internal/pgtest"
 	"github.com/stelfin/stelfin/ledger"
 	"github.com/stelfin/stelfin/ledger/store"
 )
 
-var db *store.Store
+var (
+	db   *store.Store
+	pool *pgxpool.Pool
+)
 
 func TestMain(m *testing.M) {
 	pg, err := pgtest.Start(54417, ledger.Migrate)
@@ -23,7 +28,8 @@ func TestMain(m *testing.M) {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
-	db = store.New(pg.Pool)
+	pool = pg.Pool
+	db = store.New(pool)
 	code := m.Run()
 	_ = pg.Stop()
 	os.Exit(code)
@@ -90,5 +96,34 @@ func TestBadArgumentsAreUsageErrors(t *testing.T) {
 	}
 	if err := run(context.Background(), db, []string{"suspend", "acme"}, &bytes.Buffer{}); err == nil {
 		t.Error("a name was accepted as an org id")
+	}
+}
+
+func TestIngestionListsEveryStreamWithItsAge(t *testing.T) {
+	ctx := context.Background()
+
+	var out bytes.Buffer
+	if err := run(ctx, db, []string{"ingestion"}, &out); err != nil {
+		t.Fatalf("ingestion: %v", err)
+	}
+	if !strings.Contains(out.String(), "nothing has been ingested") {
+		t.Errorf("empty listing: %q", out.String())
+	}
+
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO ingestion_cursors (stream, cursor, updated_at)
+		VALUES ('soroban', '77', now()), ('horizon', '42', now() - interval '2 hours')`); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	out.Reset()
+	if err := run(ctx, db, []string{"ingestion"}, &out); err != nil {
+		t.Fatalf("ingestion: %v", err)
+	}
+	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+	if len(lines) != 2 || !strings.HasPrefix(lines[0], "horizon\t42\t") || !strings.HasPrefix(lines[1], "soroban\t77\t") {
+		t.Fatalf("listing:\n%s", out.String())
+	}
+	if !strings.Contains(lines[0], "2h0m") {
+		t.Errorf("no age on %q", lines[0])
 	}
 }

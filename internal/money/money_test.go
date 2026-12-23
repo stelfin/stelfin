@@ -1,7 +1,11 @@
 package money
 
 import (
+	"encoding/binary"
 	"errors"
+	"math"
+	"math/big"
+	"strings"
 	"testing"
 )
 
@@ -287,4 +291,181 @@ func TestDisplayNeverRounds(t *testing.T) {
 	if want := "0.9999999"; oneStroopShort.Display() != want {
 		t.Errorf("Display() = %q, want %q", oneStroopShort.Display(), want)
 	}
+}
+
+// The targets below check the arithmetic the ledger and the spend ceilings add
+// amounts with against math/big, an oracle that cannot overflow, over the whole
+// int64 range rather than hand-picked values.
+
+var boundarySeeds = []int64{0, 1, -1, math.MaxInt64, math.MinInt64}
+
+var (
+	bigMaxInt64 = big.NewInt(math.MaxInt64)
+	bigMinInt64 = big.NewInt(math.MinInt64)
+)
+
+func fitsInt64(v *big.Int) bool {
+	return v.Cmp(bigMinInt64) >= 0 && v.Cmp(bigMaxInt64) <= 0
+}
+
+func addPairSeeds(f *testing.F) {
+	for _, a := range boundarySeeds {
+		for _, b := range boundarySeeds {
+			f.Add(a, b)
+		}
+	}
+}
+
+// checkAgainstBig asserts that an operation returned the exact result when the
+// big-integer result fits in int64, and ErrOverflow (with a zero value) exactly
+// when it does not.
+func checkAgainstBig(t *testing.T, op string, got Stroops, err error, want *big.Int) {
+	t.Helper()
+	if fitsInt64(want) {
+		if err != nil {
+			t.Fatalf("%s: unexpected error %v, want %s", op, err, want)
+		}
+		if int64(got) != want.Int64() {
+			t.Fatalf("%s = %d, want %s", op, int64(got), want)
+		}
+		return
+	}
+	if !errors.Is(err, ErrOverflow) {
+		t.Fatalf("%s: true result %s does not fit in int64, but got (%d, %v), want ErrOverflow", op, want, int64(got), err)
+	}
+	if got != 0 {
+		t.Fatalf("%s: overflow returned a non-zero value %d alongside the error", op, int64(got))
+	}
+}
+
+func FuzzAddMatchesBig(f *testing.F) {
+	addPairSeeds(f)
+	f.Fuzz(func(t *testing.T, a, b int64) {
+		got, err := Stroops(a).Add(Stroops(b))
+		want := new(big.Int).Add(big.NewInt(a), big.NewInt(b))
+		checkAgainstBig(t, "Add", got, err, want)
+	})
+}
+
+func FuzzSubMatchesBig(f *testing.F) {
+	addPairSeeds(f)
+	f.Fuzz(func(t *testing.T, a, b int64) {
+		got, err := Stroops(a).Sub(Stroops(b))
+		want := new(big.Int).Sub(big.NewInt(a), big.NewInt(b))
+		checkAgainstBig(t, "Sub", got, err, want)
+	})
+}
+
+func FuzzNegMatchesBig(f *testing.F) {
+	for _, seed := range boundarySeeds {
+		f.Add(seed)
+	}
+	f.Fuzz(func(t *testing.T, a int64) {
+		got, err := Stroops(a).Neg()
+		want := new(big.Int).Neg(big.NewInt(a))
+		checkAgainstBig(t, "Neg", got, err, want)
+		if (err != nil) != (a == math.MinInt64) {
+			t.Fatalf("Neg(%d): error %v, but only math.MinInt64 may overflow", a, err)
+		}
+	})
+}
+
+// decodeAmounts turns fuzz bytes into up to eight int64s, eight bytes each;
+// a trailing partial word is ignored.
+func decodeAmounts(data []byte) []Stroops {
+	n := len(data) / 8
+	if n > 8 {
+		n = 8
+	}
+	out := make([]Stroops, n)
+	for i := range out {
+		out[i] = Stroops(int64(binary.LittleEndian.Uint64(data[i*8:])))
+	}
+	return out
+}
+
+func encodeAmounts(vs ...int64) []byte {
+	out := make([]byte, 0, len(vs)*8)
+	for _, v := range vs {
+		out = binary.LittleEndian.AppendUint64(out, uint64(v))
+	}
+	return out
+}
+
+func FuzzSumMatchesBig(f *testing.F) {
+	f.Add([]byte{})
+	for _, a := range boundarySeeds {
+		f.Add(encodeAmounts(a))
+		for _, b := range boundarySeeds {
+			f.Add(encodeAmounts(a, b, -1))
+		}
+	}
+	// Fits at the end but not on the way: Sum adds left to right and must
+	// refuse the intermediate overflow rather than wrap through it.
+	f.Add(encodeAmounts(math.MaxInt64, 1, -1))
+	f.Add(encodeAmounts(math.MinInt64, -1, 1, 0, 0, 0, 0, 0))
+
+	f.Fuzz(func(t *testing.T, data []byte) {
+		amounts := decodeAmounts(data)
+		got, err := Sum(amounts...)
+
+		// Sum is specified over its running total: it overflows exactly when
+		// some prefix sum does not fit, and otherwise returns the full sum.
+		running := new(big.Int)
+		prefixOverflows := false
+		for _, a := range amounts {
+			running.Add(running, big.NewInt(int64(a)))
+			if !fitsInt64(running) {
+				prefixOverflows = true
+			}
+		}
+
+		if err != nil {
+			if !errors.Is(err, ErrOverflow) {
+				t.Fatalf("Sum(%v): error %v is not ErrOverflow", amounts, err)
+			}
+			if !prefixOverflows {
+				t.Fatalf("Sum(%v): ErrOverflow, but every running total fits in int64", amounts)
+			}
+			if got != 0 {
+				t.Fatalf("Sum(%v): returned partial sum %d alongside the error", amounts, int64(got))
+			}
+			return
+		}
+		if prefixOverflows {
+			t.Fatalf("Sum(%v) = %d with no error, but a running total overflows int64", amounts, int64(got))
+		}
+		if int64(got) != running.Int64() {
+			t.Fatalf("Sum(%v) = %d, want %s", amounts, int64(got), running)
+		}
+	})
+}
+
+// FuzzStringAndDisplay checks both renderings carry the exact value: String
+// round-trips through Parse, and Display, with its thousands separators taken
+// out, parses to the same amount with every separator in the right place.
+func FuzzStringAndDisplay(f *testing.F) {
+	for _, seed := range boundarySeeds {
+		f.Add(seed)
+	}
+	f.Fuzz(func(t *testing.T, v int64) {
+		s := Stroops(v)
+
+		if got, err := Parse(s.String()); err != nil || got != s {
+			t.Fatalf("Parse(String()) of %d: got (%d, %v) from %q", v, int64(got), err, s.String())
+		}
+
+		shown := s.Display()
+		whole, _, _ := strings.Cut(strings.TrimPrefix(shown, "-"), ".")
+		groups := strings.Split(whole, ",")
+		for i, g := range groups {
+			if g == "" || len(g) > 3 || (i > 0 && len(g) != 3) {
+				t.Fatalf("Display() of %d = %q: misplaced thousands separator", v, shown)
+			}
+		}
+		got, err := Parse(strings.ReplaceAll(shown, ",", ""))
+		if err != nil || got != s {
+			t.Fatalf("Display() of %d = %q parses (without separators) to (%d, %v)", v, shown, int64(got), err)
+		}
+	})
 }

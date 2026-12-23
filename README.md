@@ -252,9 +252,9 @@ rather than an error.
 | `internal/app`      | Wires everything above together and runs it.                |
 | `cmd/stelfind`      | Server entrypoint, configured through the environment.      |
 | `cmd/stelfin-dev`   | The same server for a laptop: embedded Postgres, `.env`.    |
-| `cmd/stelfinctl`    | The operator's tool: list workspaces, suspend or resume one. |
+| `cmd/stelfinctl`    | The operator's tool: list workspaces, suspend or resume one, show ingestion cursors. |
 | `connector/`        | The connector model and guard (`egress`, `mcpclient`, `sheets`, `webhook`). |
-| `mcp/`              | stelfin as an MCP server at `POST /mcp`: read, and a tier that can only draft. |
+| `mcp/`              | stelfin as an MCP server at `POST /mcp`: read, and a tier that can only draft. [Connecting an agent](docs/mcp.md). |
 | `e2e/`              | The whole flow against live testnet (`make e2e`).           |
 
 ## Documentation
@@ -264,6 +264,7 @@ rather than an error.
 | [docs/running-locally.md](docs/running-locally.md) | Running it on a laptop, connecting a Telegram bot, and the flow command by command. |
 | [docs/architecture.md](docs/architecture.md) | The seams, the data model, the build sequence — and everything still left to do. |
 | [docs/threat-model.md](docs/threat-model.md) | Assets, actors, trust boundaries (STRIDE), enforcing code and tests, and accepted risks. |
+| [docs/codebase-tour.md](docs/codebase-tour.md) | One payment walked through the code, function by function, with a glossary of the Stellar terms. |
 
 ## Contributing
 

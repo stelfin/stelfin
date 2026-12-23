@@ -55,7 +55,11 @@ func (Grammar) Decode(_ context.Context, turns []string) (intent.Decoded, error)
 	if end < 4 || !grammarVerbs[strings.ToLower(tokens[0].Text)] || !strings.EqualFold(tokens[2].Text, "to") {
 		return intent.Decoded{}, fmt.Errorf("%w: not in the form \"send <amount> to <who>\"", ErrUndecodable)
 	}
-	if !startsWithDigit(tokens[1].Text) {
+	// The amount is read here exactly as intent.Verify will read it, so the
+	// grammar never hands on a reading Verify then refuses: "0", "5abc" and an
+	// amount past what money can hold are declined, not decoded.
+	if amount, err := intent.NormalizeAmount(tokens[1].Text); !startsWithDigit(tokens[1].Text) ||
+		err != nil || amount.Sign() <= 0 {
 		return intent.Decoded{}, fmt.Errorf("%w: %q is not an amount", ErrUndecodable, tokens[1].Text)
 	}
 

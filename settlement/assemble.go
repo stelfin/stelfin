@@ -70,8 +70,8 @@ func (c *Client) Assemble(
 		return nil, fmt.Errorf("%w: the footprint bids %d stroops", ErrResourceFeeTooHigh, fee)
 	}
 
-	invoke, isInvoke := op.(*txnbuild.InvokeHostFunction)
-	if isInvoke {
+	switch op := op.(type) {
+	case *txnbuild.InvokeHostFunction:
 		// Never overwrite authorisation the caller supplied.
 		//
 		// Simulation records auth by pretending every signature it needs is
@@ -81,19 +81,27 @@ func (c *Client) Assemble(
 		// carries entries somebody actually signed, and replacing them with
 		// recorded ones would substitute "the network would accept this if
 		// these people agreed" for "these people agreed".
-		if len(invoke.Auth) == 0 && len(sim.Auth) > 0 {
+		if len(op.Auth) == 0 && len(sim.Auth) > 0 {
 			auth, authErr := decodeAuth(sim.Auth)
 			if authErr != nil {
 				return nil, authErr
 			}
-			invoke.Auth = auth
+			op.Auth = auth
 		}
-		invoke.Ext = xdr.TransactionExt{V: 1, SorobanData: &data}
-	} else {
-		// ExtendFootprintTtl and RestoreFootprint carry their own Ext field,
-		// and reaching it means naming the concrete type. Refused rather than
-		// guessed at: an operation whose footprint never gets written is one
-		// that fails on chain for a reason that looks like anything else.
+		op.Ext = xdr.TransactionExt{V: 1, SorobanData: &data}
+	case *txnbuild.ExtendFootprintTtl:
+		// No authorisation to record: extending a lifetime is something anyone
+		// may pay for. The footprint names what is extended, and is the whole
+		// of what simulation adds.
+		op.Ext = xdr.TransactionExt{V: 1, SorobanData: &data}
+	case *txnbuild.RestoreFootprint:
+		// Likewise. Restoring is still a proposal of its own, put to whoever
+		// asked: nothing here restores or extends anything on its own account.
+		op.Ext = xdr.TransactionExt{V: 1, SorobanData: &data}
+	default:
+		// A Soroban operation this does not know the shape of. Refused rather
+		// than guessed at: an operation whose footprint never gets written is
+		// one that fails on chain for a reason that looks like anything else.
 		return nil, fmt.Errorf(
 			"%w: assembling a %T is not implemented", ErrNotSoroban, op)
 	}
@@ -115,10 +123,11 @@ func (c *Client) Assemble(
 		// builder above is the only supported way in, and anything richer has
 		// to be assembled before it reaches here.
 		Preconditions: txnbuild.Preconditions{TimeBounds: tx.Timebounds()},
-		Operations:    []txnbuild.Operation{invoke},
+		// The one operation, its footprint now written in.
+		Operations: []txnbuild.Operation{tx.Operations()[0]},
 	})
 	if err != nil {
-		return nil, fmt.Errorf("settlement: assemble contract call: %w", err)
+		return nil, fmt.Errorf("settlement: assemble %T: %w", op, err)
 	}
 
 	return assembled, nil

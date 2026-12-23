@@ -59,6 +59,17 @@ type PayeeOnHoldError struct {
 	Until time.Time
 }
 
+// PayeeNotListedError is a payment to an address off the payee list, when the
+// policy refuses those. It is ErrPayeeNotListed under errors.Is.
+type PayeeNotListedError struct{ Address string }
+
+func (e *PayeeNotListedError) Error() string {
+	return fmt.Sprintf("%s: %s", ErrPayeeNotListed, e.Address)
+}
+
+// Is makes a PayeeNotListedError match ErrPayeeNotListed.
+func (e *PayeeNotListedError) Is(target error) bool { return target == ErrPayeeNotListed }
+
 func (e *PayeeOnHoldError) Error() string {
 	return fmt.Sprintf("api: %s (%s) can be paid from %s", e.Payee.Name, e.Payee.Address,
 		e.Until.UTC().Format(time.RFC3339))
@@ -286,7 +297,7 @@ func evaluatePolicy(
 		switch r.Outside {
 		case store.OutsideRefuse:
 			if c.Blocked == nil {
-				c.Blocked = fmt.Errorf("%w: %s", ErrPayeeNotListed, d)
+				c.Blocked = &PayeeNotListedError{Address: d}
 			}
 		case store.OutsideExtra:
 			c.Unlisted = append(c.Unlisted, d)

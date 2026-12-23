@@ -406,16 +406,38 @@ type ProposalEvent struct {
 	Actor     IdentityID
 	Detail    string
 	CreatedAt time.Time
+
+	// ActorName is who did it, for showing: the acting identity's handle, or
+	// its member's display name when the platform gave no handle. A created
+	// event records no actor of its own, and is named for the member who
+	// proposed it. Empty when nobody is on record: an event the deployment
+	// recorded itself, such as an expiry, or one whose identity is gone.
+	ActorName string
 }
 
-// ProposalHistory returns what happened to a proposal, in order.
+// ProposalHistory returns what happened to a proposal, in order, with who did
+// each thing named. Only within org: another workspace's proposal number reads
+// as one with no history.
 func (s *Store) ProposalHistory(
 	ctx context.Context, org ledger.OrgID, id ProposalID,
 ) ([]ProposalEvent, error) {
+	// Every join is held to the proposal's org, so a name can only ever come
+	// from the workspace the proposal is in.
 	rows, err := s.pool.Query(ctx, `
-		SELECT e.kind, COALESCE(e.actor, 0), e.detail, e.created_at
+		SELECT e.kind, COALESCE(e.actor, 0), e.detail, e.created_at,
+		       COALESCE(NULLIF(i.handle, ''), NULLIF(c.handle, ''), NULLIF(m.display_name, ''), '')
 		  FROM proposal_events e
 		  JOIN proposals p ON p.id = e.proposal_id
+		  LEFT JOIN user_identities i ON i.id = e.actor AND i.org_id = p.org_id
+		  LEFT JOIN members m ON m.org_id = p.org_id AND m.id = CASE
+		       WHEN e.actor IS NOT NULL THEN i.member_id
+		       WHEN e.kind = 'created' THEN p.created_by
+		       END
+		  LEFT JOIN LATERAL (
+		       SELECT ci.handle FROM user_identities ci
+		        WHERE ci.member_id = m.id AND ci.org_id = p.org_id AND ci.handle <> ''
+		        ORDER BY ci.id LIMIT 1
+		  ) c ON e.actor IS NULL
 		 WHERE e.proposal_id = $1 AND p.org_id = $2
 		 ORDER BY e.id`,
 		int64(id), int64(org))
@@ -427,7 +449,7 @@ func (s *Store) ProposalHistory(
 	var out []ProposalEvent
 	for rows.Next() {
 		var e ProposalEvent
-		if err := rows.Scan(&e.Kind, &e.Actor, &e.Detail, &e.CreatedAt); err != nil {
+		if err := rows.Scan(&e.Kind, &e.Actor, &e.Detail, &e.CreatedAt, &e.ActorName); err != nil {
 			return nil, fmt.Errorf("store: scan event: %w", err)
 		}
 		out = append(out, e)

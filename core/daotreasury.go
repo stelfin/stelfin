@@ -749,7 +749,7 @@ func (s *Service) rules(ctx context.Context, r *request) error {
 	}
 	if !changing {
 		return r.reply(ctx, fmt.Sprintf(
-			"%s, held by a contract at\n%s\n\n%s\n\nLeft of the spending allowance: %s.\n\n"+
+			"%s, held by a contract at\n%s\n\n%s\n\nLeft of the spending allowance, across every token: %s.\n\n"+
 				"Read from the contract just now. To propose a change, name what should differ: "+
 				"/rules timelock:2d — the rest stays as it is.",
 			treasuryName(treasury), treasury.Address, describeState(state), api.TokenAmount(state.Spendable)))

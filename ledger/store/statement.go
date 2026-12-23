@@ -48,6 +48,10 @@ type StatementLine struct {
 	// another treasury's, "outside this workspace", "network fee". Never an
 	// internal reference.
 	Counterparty string
+	// CounterpartyAddress is the outside address, and Memo the transaction's
+	// memo. Both are empty where neither was recorded.
+	CounterpartyAddress string
+	Memo                string
 	// Proposal is the proposal that carried this movement, or zero.
 	Proposal ProposalID
 }
@@ -208,7 +212,7 @@ func (s *Store) statementLines(
 	// operator wrapped it to pay the fee.
 	rows, err := s.pool.Query(ctx, `
 		SELECT t.id, t.kind, t.occurred_at, COALESCE(t.external_ref, ''),
-		       e.asset_id, e.amount,
+		       e.asset_id, e.amount, COALESCE(c.address, ''), COALESCE(c.memo, ''),
 		       COALESCE((
 		           SELECT string_agg(DISTINCT CASE a.kind
 		                      WHEN 'treasury' THEN a.name
@@ -238,6 +242,7 @@ func (s *Store) statementLines(
 		            LIMIT 1), 0)
 		  FROM ledger_entries e
 		  JOIN ledger_transactions t ON t.id = e.transaction_id
+		  LEFT JOIN ledger_counterparties c ON c.transaction_id = t.id
 		 WHERE e.account_id = $1 AND t.org_id = $2
 		   AND t.occurred_at >= $3 AND t.occurred_at < $4
 		 ORDER BY t.occurred_at, t.id, e.id
@@ -253,7 +258,8 @@ func (s *Store) statementLines(
 		var r statementRow
 		var proposal int64
 		if err := rows.Scan(&r.TxID, &r.Kind, &r.OccurredAt, &r.ExternalRef,
-			&r.asset, &r.Amount, &r.Counterparty, &proposal); err != nil {
+			&r.asset, &r.Amount, &r.CounterpartyAddress, &r.Memo,
+			&r.Counterparty, &proposal); err != nil {
 			return nil, fmt.Errorf("store: scan statement line: %w", err)
 		}
 		r.OccurredAt = r.OccurredAt.UTC()

@@ -64,6 +64,14 @@ type stubAPI struct {
 	mu     sync.Mutex
 	calls  []recordedCall
 	status map[string]int
+	once   []stubbedResponse // answers given once each, in order, first
+}
+
+// stubbedResponse is one answer the stub gives.
+type stubbedResponse struct {
+	status int
+	body   string
+	header map[string]string
 }
 
 type recordedCall struct {
@@ -88,13 +96,20 @@ func newStubAPI(t *testing.T) *stubAPI {
 		if code == 0 {
 			code = s.status["*"]
 		}
+		answer := stubbedResponse{status: code, body: `{}`}
+		if len(s.once) > 0 {
+			answer, s.once = s.once[0], s.once[1:]
+		}
 		s.mu.Unlock()
 
-		if code == 0 {
-			code = http.StatusOK
+		if answer.status == 0 {
+			answer.status = http.StatusOK
 		}
-		w.WriteHeader(code)
-		_, _ = io.WriteString(w, `{}`)
+		for k, v := range answer.header {
+			w.Header().Set(k, v)
+		}
+		w.WriteHeader(answer.status)
+		_, _ = io.WriteString(w, answer.body)
 	}))
 	t.Cleanup(s.server.Close)
 	return s
@@ -104,6 +119,14 @@ func (s *stubAPI) failAll(code int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.status["*"] = code
+}
+
+// answerOnce queues an answer for the next call, whatever it is. Queued answers
+// are given in order, one call each, before the standing behaviour.
+func (s *stubAPI) answerOnce(r stubbedResponse) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.once = append(s.once, r)
 }
 
 func (s *stubAPI) recorded() []recordedCall {

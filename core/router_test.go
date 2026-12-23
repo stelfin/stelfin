@@ -203,6 +203,7 @@ func (f *fakeSender) ProposePayment(
 		SourceSeq:   4_000_000 + n,
 		Description: fmt.Sprintf("pay\t%s\t%d", p.Destination, p.Amount),
 		Digest:      digest[:],
+		Amount:      p.Amount,
 		CreatedBy:   p.CreatedBy,
 		ExpiresAt:   time.Now().Add(72 * time.Hour),
 	})
