@@ -63,6 +63,9 @@ func TestGrammarDeclinesWhatItDoesNotRecogniseExactly(t *testing.T) {
 		"send 5 to .",
 		"send mum 5",
 		"send five to mum",
+		"send 0 to mum",        // Verify refuses an amount that is not positive
+		"send 0.00 to mum",     // however it is written
+		"send 5abc to mum",     // starts with a digit, is not an amount
 		"send 5 XLM to mum",    // an asset this deployment may not pay in
 		"send 5 USDC to mum",   // even the right one: it cannot know that
 		"please send 5 to mum", // prose in front is the model's to read
@@ -147,4 +150,51 @@ func TestWhatNeitherCanReadSaysWhy(t *testing.T) {
 	if !errors.Is(err, intent.ErrDecoderUnavailable) || errors.Is(err, intent.ErrUndecodable) {
 		t.Errorf("the model could not be asked: error = %v", err)
 	}
+}
+
+// FuzzGrammarIsAlwaysGrounded: the grammar is deterministic, so anything it
+// reads must be something intent.Verify accepts. If the two disagree, a person
+// writing a plain sentence gets a refusal nobody can explain to them.
+func FuzzGrammarIsAlwaysGrounded(f *testing.F) {
+	address := keypair.MustRandom().Address()
+	for _, last := range []string{
+		// TestGrammarReadsTheOneSentence
+		"send 5 to mum", "Send 5 to mum.", "pay 5,000 to the auditor", "transfer 2.50 to mum!",
+		"send 3 to " + address, "SEND 3 TO " + address + ".",
+		// TestGrammarDeclinesWhatItDoesNotRecogniseExactly
+		"", "hello", "send", "send 5", "send 5 to", "send 5 to .", "send mum 5", "send five to mum",
+		"send 5 XLM to mum", "send 5 USDC to mum", "please send 5 to mum", "what's our balance?",
+		"he said send 5 to mum", "balance",
+	} {
+		f.Add(uint8(1), "", "", last)
+		f.Add(uint8(3), "who is mum?", "the one in Lagos", last)
+	}
+
+	f.Fuzz(func(t *testing.T, n uint8, first, second, last string) {
+		turns := [][]string{{last}, {second, last}, {first, second, last}}[int(n)%3]
+
+		d, err := (Grammar{}).Decode(context.Background(), turns)
+		if err != nil {
+			return
+		}
+
+		conversation := make([][]intent.Token, len(turns))
+		for i, turn := range turns {
+			conversation[i] = intent.Tokenize(turn)
+		}
+		g, err := intent.Verify(conversation, d)
+		if err != nil {
+			t.Fatalf("the grammar read %q as %+v, which Verify refuses: %v", turns[len(turns)-1], d, err)
+		}
+
+		span := d.Amount.Span
+		amountText := intent.Text(conversation[span.Turn], span.Start, span.End)
+		want, err := intent.NormalizeAmount(amountText)
+		if err != nil {
+			t.Fatalf("Verify grounded %q, which NormalizeAmount refuses: %v", amountText, err)
+		}
+		if g.Amount != want {
+			t.Fatalf("grounded amount %s, but the amount span %q normalises to %s", g.Amount, amountText, want)
+		}
+	})
 }

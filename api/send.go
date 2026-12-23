@@ -24,6 +24,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stellar/go-stellar-sdk/txnbuild"
 
+	"github.com/stelfin/stelfin/anchor"
 	"github.com/stelfin/stelfin/api/intent"
 	"github.com/stelfin/stelfin/chat"
 	"github.com/stelfin/stelfin/connector"
@@ -102,6 +103,9 @@ type Config struct {
 	// Treasuries is what holding a treasury in a contract needs. Nil means
 	// this deployment has only classic treasuries.
 	Treasuries *ContractTreasuryConfig
+
+	// Anchor pays out to bank accounts. Nil means payouts are not offered.
+	Anchor *anchor.Client
 }
 
 // Service prepares payments for approval.

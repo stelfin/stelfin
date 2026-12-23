@@ -79,6 +79,7 @@ func TestStatementCSVReadsAsWritten(t *testing.T) {
 					Kind: ledger.TxDeposit, OccurredAt: statementFrom,
 					Amount: money.MustParse("250.5"), Balance: money.MustParse("1250.5"),
 					Counterparty: "outside this workspace", ExternalRef: "aa",
+					CounterpartyAddress: "GOUTSIDE", Memo: "=1+1",
 				},
 				{
 					Kind: ledger.TxSend, OccurredAt: statementFrom.Add(36 * time.Hour),
@@ -93,11 +94,11 @@ func TestStatementCSVReadsAsWritten(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := strings.Join([]string{
-		"date_utc,asset,asset_issuer,what,money_in,money_out,balance,counterparty,proposal,transaction_hash",
-		"2026-11-01T00:00:00Z,USDC,GISSUER,opening balance,,,1000.0000000,,,",
-		"2026-11-01T00:00:00Z,USDC,GISSUER,received,250.5000000,,1250.5000000,outside this workspace,,aa",
-		`2026-11-02T12:00:00Z,USDC,GISSUER,paid,,400.0000000,850.5000000,"'=HYPERLINK(""https://evil.example"",""ada"")",#7,bb`,
-		"2026-12-01T00:00:00Z,USDC,GISSUER,closing balance,,,850.5000000,,,",
+		"date_utc,asset,asset_issuer,what,money_in,money_out,balance,counterparty,proposal,transaction_hash,counterparty_address,memo",
+		"2026-11-01T00:00:00Z,USDC,GISSUER,opening balance,,,1000.0000000,,,,,",
+		"2026-11-01T00:00:00Z,USDC,GISSUER,received,250.5000000,,1250.5000000,outside this workspace,,aa,GOUTSIDE,'=1+1",
+		`2026-11-02T12:00:00Z,USDC,GISSUER,paid,,400.0000000,850.5000000,"'=HYPERLINK(""https://evil.example"",""ada"")",#7,bb,,`,
+		"2026-12-01T00:00:00Z,USDC,GISSUER,closing balance,,,850.5000000,,,,,",
 		"",
 	}, "\n")
 	if b.String() != want {

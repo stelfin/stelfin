@@ -524,7 +524,7 @@ func applyRules(p *treasuryabi.Policy, args map[string]string) string {
 	if text, ok := args["limit"]; ok {
 		amount, err := money.Parse(text)
 		if err != nil || amount < 0 {
-			return fmt.Sprintf("I couldn't read %q as an amount for the spending allowance.", text)
+			return amountRefusal(text, "an amount for the spending allowance")
 		}
 		p.SpendLimit = big.NewInt(int64(amount))
 	}
@@ -627,13 +627,21 @@ func (s *Service) payFromContract(ctx context.Context, r *request, treasury stor
 	}
 	amount, err := money.Parse(amountText)
 	if err != nil {
-		return r.reply(ctx, fmt.Sprintf("I couldn't read %q as an amount.", amountText))
+		return r.reply(ctx, amountRefusal(amountText, "an amount"))
 	}
 	if amount <= 0 {
 		return r.reply(ctx, "A payment has to be for more than nothing.")
 	}
 	if !payable(destination) {
-		return r.reply(ctx, "That destination isn't somewhere a payment can go. It needs to be a G… or C… address.")
+		saved, found, err := s.savedRecipient(ctx, r, destination)
+		if err != nil {
+			return err
+		}
+		if !found {
+			return r.reply(ctx, "That destination isn't somewhere a payment can go. "+
+				"It needs to be a G… or C… address, or a name you saved with /save.")
+		}
+		destination = saved
 	}
 	asset, err := s.sender.TreasuryAsset(extra["asset"])
 	if handled, failed := s.refusedOnChain(ctx, r, treasury, err); handled || failed != nil {
@@ -749,7 +757,7 @@ func (s *Service) rules(ctx context.Context, r *request) error {
 	}
 	if !changing {
 		return r.reply(ctx, fmt.Sprintf(
-			"%s, held by a contract at\n%s\n\n%s\n\nLeft of the spending allowance: %s.\n\n"+
+			"%s, held by a contract at\n%s\n\n%s\n\nLeft of the spending allowance, across every token: %s.\n\n"+
 				"Read from the contract just now. To propose a change, name what should differ: "+
 				"/rules timelock:2d — the rest stays as it is.",
 			treasuryName(treasury), treasury.Address, describeState(state), api.TokenAmount(state.Spendable)))
@@ -1045,7 +1053,7 @@ func (s *Service) spend(ctx context.Context, r *request) error {
 	}
 	amount, err := money.Parse(args["amount"])
 	if err != nil || amount <= 0 {
-		return r.reply(ctx, fmt.Sprintf("I couldn't read %q as an amount.", args["amount"]))
+		return r.reply(ctx, amountRefusal(args["amount"], "an amount"))
 	}
 	if !payable(args["to"]) {
 		return r.reply(ctx, "That destination isn't somewhere a payment can go. It needs to be a G… or C… address.")
@@ -1098,7 +1106,7 @@ func (s *Service) deposit(ctx context.Context, r *request) error {
 	}
 	amount, err := money.Parse(args["amount"])
 	if err != nil || amount <= 0 {
-		return r.reply(ctx, fmt.Sprintf("I couldn't read %q as an amount.", args["amount"]))
+		return r.reply(ctx, amountRefusal(args["amount"], "an amount"))
 	}
 	asset, err := s.sender.TreasuryAsset(args["asset"])
 	if handled, failed := s.refusedOnChain(ctx, r, treasury, err); handled || failed != nil {

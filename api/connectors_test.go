@@ -628,6 +628,9 @@ func TestAnAgentDraftsAndCannotDoMore(t *testing.T) {
 		t.Fatalf("%d drafts were written from refused calls", len(drafts))
 	}
 
+	// One of the two is an exchange's muxed address, which is drafted whole.
+	bo = muxedAddress(t, bo, 7)
+	good = fmt.Sprintf(`{"payments":[{"to":%q,"amount":"1250.5000001"},{"to":%q,"amount":"10"}],"memo":"Q3 grants"}`, ada, bo)
 	answer := callTool(proposeToken, good)
 	if !strings.Contains(answer, `\"rows\": 2`) || !strings.Contains(answer, "1260.5000001") {
 		t.Fatalf("draft answer: %s", answer)
@@ -649,6 +652,9 @@ func TestAnAgentDraftsAndCannotDoMore(t *testing.T) {
 	view, _, err := f.svc.ProposeDraft(ctx, f.scope, d.ID, f.treasuryRow.ID, f.member)
 	if err != nil {
 		t.Fatalf("ProposeDraft: %v", err)
+	}
+	if got := paidBy(t, view); len(got) != 2 || got[1] != bo {
+		t.Errorf("the envelope pays %v, want the second to be %s", got, bo)
 	}
 	if !strings.Contains(view.Description.Canonical(), "1250.5000001") {
 		t.Fatalf("the proposal does not carry the drafted amount:\n%s", view.Description.Canonical())

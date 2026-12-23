@@ -57,8 +57,7 @@ var (
 // Tokens supplies a bearer token for the Sheets API.
 //
 // An interface so the service-account exchange lives outside this package and
-// the reading can be tested without a network or a key. It is also where a
-// per-org OAuth token will go when that lands, without this file changing.
+// the reading can be tested without a network or a key.
 type Tokens interface {
 	Token(ctx context.Context, org int64) (string, error)
 }

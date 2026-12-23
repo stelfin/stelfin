@@ -1,0 +1,27 @@
+{
+  "id": "100000000000000003",
+  "type": 2,
+  "token": "interaction-token",
+  "guild_id": "111111111111111111",
+  "channel_id": "222222222222222222",
+  "data": {
+    "id": "300000000000000003",
+    "name": "send",
+    "options": [
+      {"name": "amount", "type": 4, "value": "25"},
+      {"name": "token", "type": 3, "value": "USDC"},
+      {"name": "to", "type": 6, "value": "430000000000000000"}
+    ],
+    "resolved": {
+      "users": {
+        "430000000000000000": {"id": "430000000000000000", "bot": false, "username": "charlie"}
+      }
+    }
+  },
+  "member": {
+    "user": {"id": "420000000000000002", "bot": false, "username": "dave"},
+    "roles": ["400000000000000002"],
+    "permissions": "40"
+  },
+  "user": {"id": "420000000000000002", "bot": false, "username": "dave"}
+}

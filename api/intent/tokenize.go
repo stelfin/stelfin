@@ -16,6 +16,7 @@ package intent
 import (
 	"strings"
 	"unicode"
+	"unicode/utf8"
 )
 
 // Token is one unit of a tokenized message.
@@ -44,15 +45,18 @@ type Token struct {
 // whole — or a single punctuation character standing alone. Whitespace is a
 // boundary and is never itself a token.
 func Tokenize(message string) []Token {
-	runes := []rune(message)
+	// Decode directly from the original bytes so invalid UTF-8 sequences keep
+	// their true byte widths and never overshoot len(message).
+	runes := make([]rune, 0, len(message))
 	// byteAt[i] is the byte offset of rune i, with a final entry for the end.
-	byteAt := make([]int, len(runes)+1)
-	off := 0
-	for i, r := range runes {
-		byteAt[i] = off
-		off += len(string(r))
+	byteAt := make([]int, 0, len(message)+1)
+	for off := 0; off < len(message); {
+		r, size := utf8.DecodeRuneInString(message[off:])
+		runes = append(runes, r)
+		byteAt = append(byteAt, off)
+		off += size
 	}
-	byteAt[len(runes)] = off
+	byteAt = append(byteAt, len(message))
 
 	var tokens []Token
 	i := 0
@@ -87,7 +91,7 @@ func Tokenize(message string) []Token {
 	emit:
 		tokens = append(tokens, Token{
 			Index: len(tokens),
-			Text:  string(runes[start:i]),
+			Text:  message[byteAt[start]:byteAt[i]],
 			Start: byteAt[start],
 			End:   byteAt[i],
 		})

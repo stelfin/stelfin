@@ -220,12 +220,11 @@ func describeOp(index int, op txnbuild.Operation, txSource string) (*OpDescripti
 		if err != nil {
 			return nil, err
 		}
-		d.Summary = fmt.Sprintf("Send %s %s to %s", amount, assetCode(asset), o.Destination)
-		d.Fields = []Field{
+		d.Summary = fmt.Sprintf("Send %s %s to %s", amount, assetCode(asset), namedDestination(o.Destination))
+		d.Fields = append([]Field{
 			{Label: "amount", Kind: KindAmount, Value: amount},
 			{Label: "asset", Kind: KindAsset, Value: asset},
-			{Label: "destination", Kind: KindAddress, Value: o.Destination},
-		}
+		}, destinationFields(o.Destination)...)
 
 	case *txnbuild.CreateAccount:
 		d.Type = "create_account"
@@ -243,10 +242,8 @@ func describeOp(index int, op txnbuild.Operation, txSource string) (*OpDescripti
 	case *txnbuild.AccountMerge:
 		d.Type = "account_merge"
 		d.setSource(o.SourceAccount, txSource)
-		d.Summary = fmt.Sprintf("Merge this account into %s, closing it", o.Destination)
-		d.Fields = []Field{
-			{Label: "destination", Kind: KindAddress, Value: o.Destination},
-		}
+		d.Summary = fmt.Sprintf("Merge this account into %s, closing it", namedDestination(o.Destination))
+		d.Fields = destinationFields(o.Destination)
 
 	case *txnbuild.ChangeTrust:
 		d.Type = "change_trust"
@@ -349,15 +346,16 @@ func describeOp(index int, op txnbuild.Operation, txSource string) (*OpDescripti
 			return nil, err
 		}
 		d.Summary = fmt.Sprintf("Send %s %s to %s, who receives at least %s %s",
-			send, assetCode(sendAsset), o.Destination, destMin, assetCode(destAsset))
-		d.Fields = []Field{
+			send, assetCode(sendAsset), namedDestination(o.Destination), destMin, assetCode(destAsset))
+		d.Fields = append([]Field{
 			{Label: "send amount", Kind: KindAmount, Value: send},
 			{Label: "send asset", Kind: KindAsset, Value: sendAsset},
-			{Label: "destination", Kind: KindAddress, Value: o.Destination},
-			{Label: "destination asset", Kind: KindAsset, Value: destAsset},
-			{Label: "minimum received", Kind: KindAmount, Value: destMin},
-			{Label: "path", Kind: KindRaw, Value: path},
-		}
+		}, destinationFields(o.Destination)...)
+		d.Fields = append(d.Fields,
+			Field{Label: "destination asset", Kind: KindAsset, Value: destAsset},
+			Field{Label: "minimum received", Kind: KindAmount, Value: destMin},
+			Field{Label: "path", Kind: KindRaw, Value: path},
+		)
 
 	case *txnbuild.PathPaymentStrictReceive:
 		d.Type = "path_payment_strict_receive"
@@ -383,15 +381,16 @@ func describeOp(index int, op txnbuild.Operation, txSource string) (*OpDescripti
 			return nil, err
 		}
 		d.Summary = fmt.Sprintf("Send %s at most %s %s so they receive %s %s",
-			o.Destination, sendMax, assetCode(sendAsset), destAmount, assetCode(destAsset))
-		d.Fields = []Field{
+			namedDestination(o.Destination), sendMax, assetCode(sendAsset), destAmount, assetCode(destAsset))
+		d.Fields = append([]Field{
 			{Label: "maximum sent", Kind: KindAmount, Value: sendMax},
 			{Label: "send asset", Kind: KindAsset, Value: sendAsset},
-			{Label: "destination", Kind: KindAddress, Value: o.Destination},
-			{Label: "destination asset", Kind: KindAsset, Value: destAsset},
-			{Label: "received", Kind: KindAmount, Value: destAmount},
-			{Label: "path", Kind: KindRaw, Value: path},
-		}
+		}, destinationFields(o.Destination)...)
+		d.Fields = append(d.Fields,
+			Field{Label: "destination asset", Kind: KindAsset, Value: destAsset},
+			Field{Label: "received", Kind: KindAmount, Value: destAmount},
+			Field{Label: "path", Kind: KindRaw, Value: path},
+		)
 
 	case *txnbuild.BumpSequence:
 		d.Type = "bump_sequence"
@@ -447,6 +446,27 @@ func describeOp(index int, op txnbuild.Operation, txSource string) (*OpDescripti
 	}
 
 	return d, nil
+}
+
+// destinationFields is who an operation pays.
+//
+// A muxed address gets a second field, the account it belongs to. The M…
+// address is what the envelope carries, and the account is what a signer can
+// look up or find on the payee list; neither can be read off the other by eye.
+func destinationFields(destination string) []Field {
+	fields := []Field{{Label: "destination", Kind: KindAddress, Value: destination}}
+	if account, ok := muxedAccount(destination); ok {
+		fields = append(fields, Field{Label: "destination account", Kind: KindAddress, Value: account})
+	}
+	return fields
+}
+
+// namedDestination is the same two things for a summary line.
+func namedDestination(destination string) string {
+	if account, ok := muxedAccount(destination); ok {
+		return destination + " (account " + account + ")"
+	}
+	return destination
 }
 
 // setSource records the operation's effective source.

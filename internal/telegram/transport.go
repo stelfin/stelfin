@@ -50,13 +50,22 @@ const MinSecretLength = 32
 // alternative is a round trip to Telegram on every message that checks a role.
 const adminCacheTTL = 60 * time.Second
 
+// defaultPollTimeout is the long-poll timeout sent to Telegram's getUpdates
+// when Poll is enabled and PollTimeout is unset.
+const defaultPollTimeout = 30 * time.Second
+
+// defaultPollRetryBackoff is how long Poll waits after a failed getUpdates call
+// before trying again.
+const defaultPollRetryBackoff = 2 * time.Second
+
 // Config describes the transport.
 type Config struct {
 	// Token is the bot token from BotFather. It is the credential in the API
 	// URL path, so it must never appear in an error or a log line.
 	Token string
 	// WebhookSecret is the value passed to setWebhook and echoed back on every
-	// delivery. At least MinSecretLength characters.
+	// delivery. At least MinSecretLength characters in webhook mode. Optional
+	// when Poll is true because webhook deliveries are refused in polling mode.
 	WebhookSecret string
 	// APIURL overrides the Bot API root, for tests. Empty uses DefaultAPIURL.
 	APIURL string
@@ -65,17 +74,34 @@ type Config struct {
 	// Telegram so. Empty leaves the webhook as it is, which is right for a
 	// server Telegram cannot reach — a laptop, a test.
 	WebhookURL string
+	// Poll enables getUpdates long polling for local development without a
+	// public webhook URL. Refused together with WebhookURL.
+	Poll bool
+	// PollTimeout overrides the long-poll timeout passed to getUpdates.
+	// Zero uses defaultPollTimeout.
+	PollTimeout time.Duration
+	// PollRetryBackoff overrides the pause after a failed getUpdates call.
+	// Zero uses defaultPollRetryBackoff.
+	PollRetryBackoff time.Duration
 	// HTTPClient overrides the client used for outbound calls.
 	HTTPClient *http.Client
 }
 
 // Transport implements chat.Transport for Telegram.
 type Transport struct {
-	token      string
-	secret     []byte
-	apiURL     string
-	webhookURL string
-	http       *http.Client
+	token            string
+	secret           []byte
+	apiURL           string
+	webhookURL       string
+	poll             bool
+	pollTimeout      time.Duration
+	pollRetryBackoff time.Duration
+	http             *http.Client
+	pollHTTP         *http.Client
+
+	// sleep waits out a rate limit. A field so a test can observe the wait
+	// instead of sitting through it.
+	sleep func(ctx context.Context, d time.Duration) error
 
 	// me is who this bot is, once Start has asked. Nil until then.
 	me atomic.Pointer[botIdentity]
@@ -94,7 +120,11 @@ func New(cfg Config) (*Transport, error) {
 	if strings.TrimSpace(cfg.Token) == "" {
 		return nil, errors.New("telegram: bot token is required")
 	}
-	if len(cfg.WebhookSecret) < MinSecretLength {
+	webhookURL := strings.TrimSpace(cfg.WebhookURL)
+	if cfg.Poll && webhookURL != "" {
+		return nil, errors.New("telegram: polling mode cannot be used with a webhook URL")
+	}
+	if (!cfg.Poll || len(cfg.WebhookSecret) > 0) && len(cfg.WebhookSecret) < MinSecretLength {
 		return nil, fmt.Errorf(
 			"telegram: webhook secret is %d characters, want at least %d — "+
 				"Telegram does not sign deliveries, so this secret is the only thing "+
@@ -104,17 +134,32 @@ func New(cfg Config) (*Transport, error) {
 	if apiURL == "" {
 		apiURL = DefaultAPIURL
 	}
+	pollTimeout := cfg.PollTimeout
+	if pollTimeout <= 0 {
+		pollTimeout = defaultPollTimeout
+	}
+	pollRetryBackoff := cfg.PollRetryBackoff
+	if pollRetryBackoff <= 0 {
+		pollRetryBackoff = defaultPollRetryBackoff
+	}
 	client := cfg.HTTPClient
+	pollClient := cfg.HTTPClient
 	if client == nil {
 		client = &http.Client{Timeout: callTimeout}
+		pollClient = &http.Client{Timeout: pollTimeout + callTimeout}
 	}
 	return &Transport{
-		token:      cfg.Token,
-		secret:     []byte(cfg.WebhookSecret),
-		apiURL:     strings.TrimSuffix(apiURL, "/"),
-		webhookURL: strings.TrimSpace(cfg.WebhookURL),
-		http:       client,
-		admin:      make(map[string]adminAnswer),
+		token:            cfg.Token,
+		secret:           []byte(cfg.WebhookSecret),
+		apiURL:           strings.TrimSuffix(apiURL, "/"),
+		webhookURL:       webhookURL,
+		poll:             cfg.Poll,
+		pollTimeout:      pollTimeout,
+		pollRetryBackoff: pollRetryBackoff,
+		http:             client,
+		sleep:            sleepContext,
+		pollHTTP:         pollClient,
+		admin:            make(map[string]adminAnswer),
 	}, nil
 }
 
@@ -155,7 +200,7 @@ func (t *Transport) Start(ctx context.Context) error {
 	}
 	t.me.Store(&me)
 
-	if t.webhookURL == "" {
+	if t.poll || t.webhookURL == "" {
 		return nil
 	}
 	return t.call(ctx, "setWebhook", setWebhookRequest{
@@ -163,6 +208,77 @@ func (t *Transport) Start(ctx context.Context) error {
 		SecretToken:    string(t.secret),
 		AllowedUpdates: []string{"message"},
 	}, nil)
+}
+
+type getUpdatesRequest struct {
+	Offset         int64    `json:"offset,omitempty"`
+	Timeout        int      `json:"timeout"`
+	AllowedUpdates []string `json:"allowed_updates"`
+}
+
+// Poll removes any registered webhook and long-polls Telegram's getUpdates API
+// until ctx is cancelled, feeding each update through Parse — the exact same
+// parsing path webhooks use.
+//
+// For local development only. Webhook mode never calls Poll, and Verify refuses
+// HTTP webhook deliveries whenever polling is enabled.
+func (t *Transport) Poll(ctx context.Context, deliver func(context.Context, chat.Inbound)) error {
+	if !t.poll {
+		return errors.New("telegram: polling mode is not enabled")
+	}
+	if err := t.call(ctx, "deleteWebhook", struct{}{}, nil); err != nil {
+		if ctx.Err() != nil {
+			return nil
+		}
+		return err
+	}
+
+	timeoutSec := int(t.pollTimeout / time.Second)
+	var offset int64
+	for {
+		if ctx.Err() != nil {
+			return nil
+		}
+		var rawUpdates []json.RawMessage
+		err := t.callWith(ctx, t.pollHTTP, t.pollTimeout+callTimeout, "getUpdates", getUpdatesRequest{
+			Offset:         offset,
+			Timeout:        timeoutSec,
+			AllowedUpdates: []string{"message"},
+		}, &rawUpdates)
+		if err != nil {
+			if ctx.Err() != nil {
+				return nil
+			}
+			select {
+			case <-ctx.Done():
+				return nil
+			case <-time.After(t.pollRetryBackoff):
+			}
+			continue
+		}
+
+		for _, raw := range rawUpdates {
+			var meta struct {
+				UpdateID int64 `json:"update_id"`
+			}
+			if err := json.Unmarshal(raw, &meta); err == nil && meta.UpdateID >= offset {
+				offset = meta.UpdateID + 1
+			}
+			delivery, err := t.Parse(raw)
+			if err != nil {
+				continue
+			}
+			if deliver == nil {
+				continue
+			}
+			for _, m := range delivery.Messages {
+				if ctx.Err() != nil {
+					return nil
+				}
+				deliver(ctx, m)
+			}
+		}
+	}
 }
 
 // Username is this bot's @name without the @, or "" before Start has
@@ -181,6 +297,9 @@ func (t *Transport) Channel() chat.Channel { return chat.Telegram }
 // Constant-time, because a byte-at-a-time comparison against a secret an
 // attacker can retry is a timing oracle for the secret itself.
 func (t *Transport) Verify(r *http.Request) ([]byte, error) {
+	if t.poll || len(t.secret) == 0 {
+		return nil, chat.ErrUnauthenticated
+	}
 	got := r.Header.Get(secretHeader)
 	if subtle.ConstantTimeCompare([]byte(got), t.secret) != 1 {
 		return nil, chat.ErrUnauthenticated
@@ -558,6 +677,10 @@ type setMyCommandsRequest struct {
 // this is a usability affordance and never an authorisation boundary. The check
 // that counts happens in Go, against the org's own roles.
 func (t *Transport) RegisterCommands(ctx context.Context, cmds []chat.Command) error {
+	if err := ValidateCommands(cmds); err != nil {
+		return err
+	}
+
 	all := make([]botCommand, 0, len(cmds))
 	admin := make([]botCommand, 0, len(cmds))
 	for _, c := range cmds {

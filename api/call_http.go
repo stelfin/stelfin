@@ -34,10 +34,10 @@ func (s *Server) handleCall(w http.ResponseWriter, r *http.Request) {
 	}
 	view, err := s.svc.LoadMemberCall(r.Context(), scope, hash)
 	if err != nil {
-		s.writeError(w, err)
+		s.writeError(w, r, err)
 		return
 	}
-	s.writeJSON(w, http.StatusOK, callBody(view, s.cfg.NetworkPassphrase))
+	s.writeJSON(w, r, http.StatusOK, callBody(view, s.cfg.NetworkPassphrase))
 }
 
 // callBody is what the page is given.
@@ -106,7 +106,7 @@ func (s *Server) handleCallSubmit(w http.ResponseWriter, r *http.Request) {
 	// here as well as by the claim underneath: a link for one of a member's
 	// calls must not carry in another, even another of their own.
 	if view, err := s.svc.LoadMemberCall(r.Context(), scope, hash); err != nil {
-		s.writeError(w, err)
+		s.writeError(w, r, err)
 		return
 	} else if !sameTransaction(view.Call.XDR, req.SignedXDR, s.cfg.NetworkPassphrase) {
 		http.Error(w, "that is not the call this link is for", http.StatusBadRequest)
@@ -116,10 +116,10 @@ func (s *Server) handleCallSubmit(w http.ResponseWriter, r *http.Request) {
 	res, err := s.svc.SubmitMemberCall(r.Context(), scope, req.SignedXDR,
 		s.cfg.TreasuryAddress, s.cfg.SignFeeBump)
 	if err != nil {
-		s.writeError(w, err)
+		s.writeError(w, r, err)
 		return
 	}
-	s.writeJSON(w, http.StatusOK, map[string]any{
+	s.writeJSON(w, r, http.StatusOK, map[string]any{
 		"hash":     res.Hash,
 		"ledger":   res.Ledger,
 		"function": res.Function,

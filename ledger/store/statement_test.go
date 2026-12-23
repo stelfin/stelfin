@@ -231,3 +231,86 @@ func TestAStatementTooLongIsRefusedNotTruncated(t *testing.T) {
 		t.Errorf("four lines over a limit of three: %v", err)
 	}
 }
+
+// TestHistoryNamesCounterpartiesAsAStatementDoes: /history and /statement read
+// the same books, and somebody comparing the two sees the same names.
+func TestHistoryNamesCounterpartiesAsAStatementDoes(t *testing.T) {
+	f := newStatementFixture(t, "history-names")
+	ctx := context.Background()
+	usdc := f.tn.usdc
+
+	f.move(t, ledger.TxDeposit, november, randomHash(t),
+		f.tn.external, f.account, usdc, money.MustParse("250.5"))
+	f.move(t, ledger.TxSend, november.AddDate(0, 0, 14), randomHash(t),
+		f.account, f.tn.account, usdc, money.MustParse("100"))
+
+	account, err := f.s.TreasuryAccount(ctx, f.tn.org.ID, f.treasury.ID)
+	must(t, err, "treasury account")
+	if account != f.account {
+		t.Fatalf("TreasuryAccount = %d, want %d", account, f.account)
+	}
+	rows, _, err := f.s.History(ctx, f.tn.org.ID, HistoryFilter{Account: account})
+	must(t, err, "history")
+	st, err := f.s.Statement(ctx, f.tn.org.ID, f.treasury.ID, november, november.AddDate(0, 1, 0))
+	must(t, err, "statement")
+	if len(rows) != 2 || len(st.Assets) != 1 || len(st.Assets[0].Lines) != 2 {
+		t.Fatalf("history %+v, statement %+v", rows, st)
+	}
+	// History is newest first; a statement, oldest first.
+	lines := st.Assets[0].Lines
+	for i, row := range rows {
+		line := lines[len(lines)-1-i]
+		if row.Counterparty != line.Counterparty || row.Amount != line.Amount {
+			t.Errorf("history row %+v, statement line %+v: want the same", row, line)
+		}
+	}
+	if rows[0].Counterparty != "ada" || rows[1].Counterparty != "outside this workspace" {
+		t.Errorf("counterparties %q, %q", rows[0].Counterparty, rows[1].Counterparty)
+	}
+
+	// A treasury the books follow as somebody's wallet has no treasury account
+	// to read, and another workspace's treasury is not this one's.
+	wallet := linkClassic(t, f.s, f.tn, f.tn.address, "shared")
+	if _, err := f.s.TreasuryAccount(ctx, f.tn.org.ID, wallet.ID); !errors.Is(err, ErrNotInBooks) {
+		t.Errorf("a treasury booked as a wallet: %v, want ErrNotInBooks", err)
+	}
+	other := newStatementFixture(t, "history-names-other")
+	if _, err := f.s.TreasuryAccount(ctx, f.tn.org.ID, other.treasury.ID); !errors.Is(err, ErrNoTreasury) {
+		t.Errorf("another workspace's treasury: %v, want ErrNoTreasury", err)
+	}
+}
+
+// The outside address and memo reach the line, and a movement with neither
+// still makes a statement.
+func TestAStatementCarriesTheOutsideAddressAndMemo(t *testing.T) {
+	f := newStatementFixture(t, "statement-counterparty")
+	ctx := context.Background()
+	f.move(t, ledger.TxDeposit, november, randomHash(t),
+		f.tn.external, f.account, f.tn.usdc, money.MustParse("1"))
+
+	payer := keypair.MustRandom().Address()
+	req := ledger.PostRequest{
+		Org: f.tn.org.ID, IdempotencyKey: "statement-counterparty", Kind: ledger.TxDeposit,
+		ExternalRef: randomHash(t), OccurredAt: november.Add(time.Hour),
+		Counterparty: &ledger.Counterparty{Address: payer, MemoType: "text", Memo: "invoice 42"},
+		Postings: []ledger.Posting{
+			{Account: f.tn.external, Asset: f.tn.usdc, Amount: -money.MustParse("2")},
+			{Account: f.account, Asset: f.tn.usdc, Amount: money.MustParse("2")},
+		},
+	}
+	first, err := f.s.Ledger().Post(ctx, req)
+	must(t, err, "post")
+	again, err := f.s.Ledger().Post(ctx, req)
+	must(t, err, "replay")
+	if first != again {
+		t.Errorf("replay posted %d, then %d", first, again)
+	}
+
+	st, err := f.s.Statement(ctx, f.tn.org.ID, f.treasury.ID, november, november.AddDate(0, 1, 0))
+	must(t, err, "statement")
+	lines := st.Assets[0].Lines
+	if len(lines) != 2 || lines[0].CounterpartyAddress != "" || lines[0].Memo != "" ||
+		lines[1].CounterpartyAddress != payer || lines[1].Memo != "invoice 42" {
+		t.Errorf("lines = %+v", lines)
+	}
+}

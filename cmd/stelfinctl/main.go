@@ -1,7 +1,7 @@
 // Command stelfinctl is the operator's hands on a running deployment.
 //
 // It talks to the database and nothing else, and it does very little: list the
-// workspaces, suspend one, bring one back. A suspended workspace keeps its
+// workspaces, suspend one, bring one back, and say how far ingestion has read. A suspended workspace keeps its
 // history readable and moves no money through this deployment.
 //
 // This is deliberately not a chat command. The people who can suspend a
@@ -13,6 +13,7 @@
 //	stelfinctl orgs
 //	stelfinctl suspend <org id>
 //	stelfinctl resume  <org id>
+//	stelfinctl ingestion
 //
 // The deployment-wide switch is not here either: that is STELFIN_READONLY, in
 // the server's environment, because the moment it is needed may be a moment
@@ -24,18 +25,27 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/stelfin/stelfin/internal/config"
 	"github.com/stelfin/stelfin/ledger"
 	"github.com/stelfin/stelfin/ledger/store"
 )
 
 func main() {
+	// Checking the configuration must work where the database does not, so
+	// it runs before a connection is attempted.
+	if len(os.Args) > 1 && os.Args[1] == "config" {
+		os.Exit(configCommand(os.Args[2:], os.Stdout, os.Stderr))
+	}
+
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
@@ -60,7 +70,28 @@ func main() {
 	}
 }
 
-var errUsage = errors.New("usage: stelfinctl orgs | suspend <org id> | resume <org id>")
+var errUsage = errors.New("usage: stelfinctl orgs | suspend <org id> | resume <org id> | ingestion | config check")
+
+// configCommand runs `stelfinctl config check`: it loads the configuration the
+// server would, prints the redacted form as sorted key=value lines and returns
+// the exit code — 0 when the environment is valid, 1 with the validation error
+// when it is not, 2 for a usage error. It needs no database.
+func configCommand(args []string, out, errOut io.Writer) int {
+	if len(args) != 1 || args[0] != "check" {
+		fmt.Fprintf(errOut, "stelfinctl: %v\n", errUsage)
+		return 2
+	}
+	cfg, err := config.Load()
+	if err != nil {
+		fmt.Fprintf(errOut, "stelfinctl: %v\n", err)
+		return 1
+	}
+	redacted := cfg.Redacted()
+	for _, key := range slices.Sorted(maps.Keys(redacted)) {
+		fmt.Fprintf(out, "%s=%v\n", key, redacted[key])
+	}
+	return 0
+}
 
 // run is main without the process around it, so it can be tested.
 func run(ctx context.Context, db *store.Store, args []string, out io.Writer) error {
@@ -83,6 +114,24 @@ func run(ctx context.Context, db *store.Store, args []string, out io.Writer) err
 		}
 		for _, o := range orgs {
 			fmt.Fprintf(out, "%d\t%s\t%s\t%s\n", o.ID, o.Status, o.Network, o.DisplayName)
+		}
+		return nil
+
+	case "ingestion":
+		if len(args) != 1 {
+			return errUsage
+		}
+		cursors, err := db.IngestionCursors(ctx)
+		if err != nil {
+			return err
+		}
+		if len(cursors) == 0 {
+			fmt.Fprintln(out, "nothing has been ingested yet")
+			return nil
+		}
+		for _, c := range cursors {
+			fmt.Fprintf(out, "%s\t%s\t%s\t%s ago\n", c.Stream, c.Cursor,
+				c.UpdatedAt.UTC().Format(time.RFC3339), time.Since(c.UpdatedAt).Round(time.Second))
 		}
 		return nil
 

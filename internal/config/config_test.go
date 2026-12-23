@@ -594,3 +594,97 @@ func TestACompatibleDecoderIsRefusedHalfConfigured(t *testing.T) {
 		t.Fatalf("a model server on this machine was refused: %v", err)
 	}
 }
+
+// The operator has one key, held in the environment or in a key service.
+func TestOperatorKeyIsASeedOrAKMSKey(t *testing.T) {
+	const version = "projects/p/locations/global/keyRings/r/cryptoKeys/k/cryptoKeyVersions/1"
+	cases := map[string]struct {
+		seed, kms bool
+		wantErr   bool
+	}{
+		"seed": {seed: true}, "kms": {kms: true},
+		"both": {seed: true, kms: true, wantErr: true}, "neither": {wantErr: true},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			env := validEnv(t)
+			if !c.seed {
+				env["STELFIN_TREASURY_SEED"] = ""
+			}
+			env["STELFIN_KMS_KEY"] = ""
+			if c.kms {
+				env["STELFIN_KMS_KEY"] = version
+			}
+			withEnv(t, env)
+			if _, err := Load(); (err != nil) != c.wantErr {
+				t.Fatalf("Load() error = %v, want error %v", err, c.wantErr)
+			}
+		})
+	}
+}
+
+// TestTelegramPollConfig: polling is an opt-in local development aid only. It
+// must be refused on mainnet and refused whenever STELFIN_BASE_URL configures a
+// webhook URL, while webhook mode's requirements remain unchanged.
+func TestTelegramPollConfig(t *testing.T) {
+	localPollEnv := func(t *testing.T) map[string]string {
+		t.Helper()
+		env := validEnv(t)
+		env["STELFIN_BASE_URL"] = "http://localhost:8080"
+		env["STELFIN_WEBAUTH_SEED"] = keypair.MustRandom().Seed()
+		env["STELFIN_TELEGRAM_BOT_TOKEN"] = "12345:TEST-TOKEN"
+		env["STELFIN_TELEGRAM_POLL"] = "true"
+		return env
+	}
+
+	t.Run("valid local testnet", func(t *testing.T) {
+		withEnv(t, localPollEnv(t))
+		cfg, err := Load()
+		if err != nil {
+			t.Fatalf("Load: %v", err)
+		}
+		if !cfg.TelegramPoll {
+			t.Fatal("TelegramPoll = false, want true")
+		}
+	})
+
+	t.Run("refused on mainnet", func(t *testing.T) {
+		env := localPollEnv(t)
+		env["STELFIN_NETWORK"] = "public"
+		env["STELFIN_MAINNET_ACK"] = MainnetAcknowledgement
+		env["STELFIN_HORIZON_URL"] = "https://horizon.stellar.org"
+		env["STELFIN_MAX_PAYMENT"] = "100"
+		env["STELFIN_MAX_DAILY"] = "500"
+		withEnv(t, env)
+		if _, err := Load(); err == nil {
+			t.Fatal("expected STELFIN_TELEGRAM_POLL to be refused on mainnet")
+		}
+	})
+
+	t.Run("refused with webhook url", func(t *testing.T) {
+		env := localPollEnv(t)
+		env["STELFIN_BASE_URL"] = "https://stelfin.example"
+		withEnv(t, env)
+		if _, err := Load(); err == nil {
+			t.Fatal("expected STELFIN_TELEGRAM_POLL to be refused with an https webhook base URL")
+		}
+	})
+
+	t.Run("refused without bot token", func(t *testing.T) {
+		env := localPollEnv(t)
+		env["STELFIN_TELEGRAM_BOT_TOKEN"] = ""
+		withEnv(t, env)
+		if _, err := Load(); err == nil {
+			t.Fatal("expected STELFIN_TELEGRAM_POLL without bot token to be refused")
+		}
+	})
+
+	t.Run("refused invalid boolean", func(t *testing.T) {
+		env := localPollEnv(t)
+		env["STELFIN_TELEGRAM_POLL"] = "maybe"
+		withEnv(t, env)
+		if _, err := Load(); err == nil {
+			t.Fatal("expected invalid STELFIN_TELEGRAM_POLL value to be refused")
+		}
+	})
+}

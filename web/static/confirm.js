@@ -101,7 +101,8 @@
       } else if (err.status === 401) {
         fail("This link has expired.", "Send your message again to get a new one.");
       } else {
-        fail("Something went wrong.", "Nothing has been sent. Please try again in a moment.");
+        const [title, detail] = StelfinOutcome.fallback(err, { write: false });
+        fail(title, detail);
       }
       return;
     }
@@ -169,8 +170,14 @@
           fail("stelfin is not sending payments right now.",
             "Nothing has been sent. Please try again later.");
         } else {
-          fail("The payment could not be sent.",
-            "Nothing has been sent. Please try again in a moment.");
+          // No answer, a 5xx, or a status this page has no words for: the
+          // payment may have gone out. Saying "nothing has been sent, try
+          // again" here is how it goes out twice.
+          const [title, detail] = StelfinOutcome.fallback(err, {
+            write: true,
+            ask: "Check your wallet or ask stelfin in your chat before sending again.",
+          });
+          fail(title, detail);
         }
       }
     }

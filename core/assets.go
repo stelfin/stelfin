@@ -145,14 +145,14 @@ func (s *Service) swap(ctx context.Context, r *request) error {
 	}
 	amount, err := money.Parse(args["amount"])
 	if err != nil || amount <= 0 {
-		return r.reply(ctx, fmt.Sprintf("I couldn't read %q as an amount to swap.", args["amount"]))
+		return r.reply(ctx, amountRefusal(args["amount"], "an amount to swap"))
 	}
 
 	var minimum money.Stroops
 	var slippage int64
 	if text := args["min"]; text != "" {
 		if minimum, err = money.Parse(text); err != nil || minimum <= 0 {
-			return r.reply(ctx, fmt.Sprintf("I couldn't read %q as the least you'd accept.", text))
+			return r.reply(ctx, amountRefusal(text, "the least you'd accept"))
 		}
 	}
 	if text := args["slippage"]; text != "" {

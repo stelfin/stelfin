@@ -61,6 +61,55 @@ fn grant_for(f: &Fixture) -> Grant {
 }
 
 #[test]
+fn every_change_of_state_is_published() {
+    use crate::events::{Authorised, Granted, Revoked};
+    use soroban_sdk::{testutils::Events as _, Event};
+
+    let f = setup();
+    let ours = || f.env.events().all().filter_by_contract(&f.contract);
+    let mut grant = grant_for(&f);
+    grant.not_after = grant.not_before;
+    assert!(f.client.try_grant(&f.sheets, &grant).is_err());
+    assert!(ours().events().is_empty());
+
+    let grant = grant_for(&f);
+    f.client.grant(&f.sheets, &grant);
+    let granted = Granted {
+        connector: f.sheets.clone(),
+        not_before: grant.not_before,
+        not_after: grant.not_after,
+        per_call_limit: grant.per_call_limit,
+        daily_limit: grant.daily_limit,
+    };
+    assert_eq!(ours().events(), &[granted.to_xdr(&f.env, &f.contract)]);
+
+    assert!(f
+        .client
+        .try_authorise(&f.sheets, &f.surface, &f.endpoint, &1_001)
+        .is_err());
+    assert!(ours().events().is_empty());
+
+    f.client.authorise(&f.sheets, &f.surface, &f.endpoint, &500);
+    let authorised = Authorised {
+        connector: f.sheets.clone(),
+        amount: 500,
+    };
+    assert_eq!(ours().events(), &[authorised.to_xdr(&f.env, &f.contract)]);
+
+    let reason = symbol_short!("rotate");
+    f.client.revoke(&f.sheets, &reason);
+    let revoked = Revoked {
+        connector: f.sheets.clone(),
+        by: f.admin.clone(),
+        reason: reason.clone(),
+    };
+    assert_eq!(ours().events(), &[revoked.to_xdr(&f.env, &f.contract)]);
+
+    assert!(f.client.try_revoke(&f.sheets, &reason).is_err());
+    assert!(ours().events().is_empty());
+}
+
+#[test]
 fn a_grant_is_recorded_and_readable() {
     let f = setup();
     f.env.mock_all_auths();

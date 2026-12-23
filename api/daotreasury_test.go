@@ -800,7 +800,7 @@ func TestProposalsAndPoliciesAreSaidInWords(t *testing.T) {
 		QuorumBps: 5_000, ApprovalBps: 6_667, VotingPeriod: 259_200, Timelock: 90_000,
 		SpendLimit: big.NewInt(500_000_000), SpendWindow: 86_400,
 	}
-	want := "quorum 50%, approval 66.67%, voting open 3d, timelock 1d 1h, up to 50.00 without a proposal every 1d"
+	want := "quorum 50%, approval 66.67%, voting open 3d, timelock 1d 1h, up to 50.00 in total, across every token, without a proposal every 1d"
 	if got := DescribePolicy(policy); got != want {
 		t.Errorf("policy described as\n  %s\nwant\n  %s", got, want)
 	}

@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security vulnerability (private)
+    url: https://github.com/stelfin/stelfin/security/advisories/new
+    about: Do not open a public issue for security flaws. See SECURITY.md and report privately here.
+  - name: Read the security policy
+    url: https://github.com/stelfin/stelfin/blob/main/SECURITY.md
+    about: Details on what to include and how vulnerabilities are handled.

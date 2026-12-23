@@ -68,7 +68,10 @@
     return res.json();
   }
 
-  function explain(err) {
+  // explain names what went wrong. write is true for a request that signs or
+  // submits: when its outcome is unknown, the page must not say nothing
+  // happened. See outcome.js.
+  function explain(err, write) {
     switch (err.status) {
       case 401:
         return ["This link has expired.", "Ask stelfin for a new one in your chat."];
@@ -92,7 +95,10 @@
       case 503:
         return ["Approvals are not available.", "This deployment has not enabled them."];
       default:
-        return ["Something went wrong.", "Nothing was changed — please try again in a moment."];
+        return StelfinOutcome.fallback(err, {
+          write,
+          ask: "Ask stelfin in your chat: /proposals shows where it stands. Check there before trying again.",
+        });
     }
   }
 
@@ -188,6 +194,22 @@
     if (!asset || asset === "native") return "XLM";
     const at = asset.indexOf(":");
     return at === -1 ? asset : asset.slice(0, at);
+  }
+
+  // The anchor's terms for a bank payout. A response without them, such as the
+  // one that follows signing, leaves what is already shown.
+  function renderPayout(p) {
+    if (!p) return;
+    $("payoutAnchor").textContent = p.anchor;
+    $("payoutReceives").textContent = p.receives || "not stated";
+    $("payoutFee").textContent = p.fee || "not stated";
+    $("payoutRate").textContent = p.rate || "not stated";
+    $("payoutExpires").textContent =
+      p.quote_expires_at ? new Date(p.quote_expires_at).toLocaleString() : "not stated";
+    $("payoutReference").textContent = p.reference;
+    $("payoutStated").textContent = p.stated || "";
+    $("payoutStatedRow").hidden = !p.stated;
+    $("payout").hidden = false;
   }
 
   function renderPeople(id, addresses, emptyText) {
@@ -293,6 +315,7 @@
     $("memo").textContent = d.memo_type === "none" ? "none" : d.memo_type + ": " + d.memo;
     $("sequence").textContent = d.sequence;
 
+    renderPayout(data.payout);
     renderBatch(d, data);
     renderOperations(d);
     renderPeople("signed", data.signed, "Nobody yet.");
@@ -312,7 +335,7 @@
       $("alert").hidden = true;
       return render(data);
     } catch (err) {
-      const [title, detail] = explain(err);
+      const [title, detail] = explain(err, Boolean(signedXDR));
       // A rejected signature leaves the proposal itself intact, so the page
       // stays usable and the next attempt can be pasted into the same box.
       notice(title, detail, err.status === 400 && !$("proposal").hidden);
@@ -369,7 +392,7 @@
         $("proposal").hidden = true;
         $("done").hidden = false;
       } catch (err) {
-        const [title, detail] = explain(err);
+        const [title, detail] = explain(err, true);
         fail(title, detail);
       }
     });

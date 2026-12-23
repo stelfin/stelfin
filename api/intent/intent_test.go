@@ -385,3 +385,99 @@ func FuzzVerifyNeverPanics(f *testing.F) {
 		}
 	})
 }
+
+// FuzzNormalizeAmount throws arbitrary text at NormalizeAmount and verifies
+// it never panics, only returns a non-negative amount or one of the two
+// documented sentinel errors, and is deterministic.
+func FuzzNormalizeAmount(f *testing.F) {
+	seeds := []string{
+		// From TestNormalizeAmount
+		"5000", "5,000", "5000.50", "5k", "5.5k", "2m", "₦5,000",
+		"five thousand", "twenty five", "two hundred", "thousand", "0.0000001",
+		// From TestNormalizeAmountRefuses
+		"", "a few", "some", "plenty", "lots", "half", "₦", "5 5", "abc",
+		"5,00,0.5.5", "many thousand", "5kk",
+		// Non-ASCII and edge cases
+		"€1,234.56", "¥500", "五千", "100 💵", "0", "-5", "1.5bn",
+	}
+	for _, s := range seeds {
+		f.Add(s)
+	}
+	f.Fuzz(func(t *testing.T, in string) {
+		got1, err1 := NormalizeAmount(in)
+		got2, err2 := NormalizeAmount(in)
+
+		if (err1 == nil) != (err2 == nil) {
+			t.Fatalf("NormalizeAmount(%q) non-deterministic error: %v vs %v", in, err1, err2)
+		}
+		if err1 == nil {
+			if got1 != got2 {
+				t.Fatalf("NormalizeAmount(%q) non-deterministic amount: %s vs %s", in, got1, got2)
+			}
+			if got1.Sign() < 0 {
+				t.Fatalf("NormalizeAmount(%q) returned negative amount: %s", in, got1)
+			}
+			return
+		}
+		if !errors.Is(err1, ErrAmountUnreadable) && !errors.Is(err1, ErrAmountAmbiguous) {
+			t.Fatalf("NormalizeAmount(%q) returned unexpected error type: %v", in, err1)
+		}
+		if errors.Is(err1, ErrAmountUnreadable) != errors.Is(err2, ErrAmountUnreadable) ||
+			errors.Is(err1, ErrAmountAmbiguous) != errors.Is(err2, ErrAmountAmbiguous) {
+			t.Fatalf("NormalizeAmount(%q) non-deterministic error kind: %v vs %v", in, err1, err2)
+		}
+	})
+}
+
+// FuzzTokenize verifies that Tokenize never panics, every token's byte offsets
+// slice back to its exact text in the original string, and Text never panics
+// for any valid [i, j] range.
+func FuzzTokenize(f *testing.F) {
+	seeds := []string{
+		// From TestTokenizeKeepsNumbersWhole
+		"send 5000 to brother",
+		"send 5,000 to brother",
+		"send 5.5k to mama",
+		"pay brother.",
+		"  send   5000  ",
+		"balance?",
+		"send ₦5,000",
+		// Non-ASCII and edge cases
+		"",
+		"   \t\n  ",
+		"发送 5,000 给兄弟",
+		"envoyer €12,50 à café",
+		"send 100 💵 now!",
+	}
+	for _, s := range seeds {
+		f.Add(s)
+	}
+	f.Fuzz(func(t *testing.T, msg string) {
+		tokens := Tokenize(msg)
+		for idx, tok := range tokens {
+			if tok.Start < 0 || tok.End < tok.Start || tok.End > len(msg) {
+				t.Fatalf("Tokenize(%q) token %d has out-of-bounds offsets [%d,%d) for len %d",
+					msg, idx, tok.Start, tok.End, len(msg))
+			}
+			if got := msg[tok.Start:tok.End]; got != tok.Text {
+				t.Fatalf("Tokenize(%q) token %d offsets [%d,%d) select %q, want %q",
+					msg, idx, tok.Start, tok.End, got, tok.Text)
+			}
+		}
+		// Check Text(tokens, i, j) never panics for valid 0 <= i <= j <= len(tokens).
+		n := len(tokens)
+		if n <= 32 {
+			for i := 0; i <= n; i++ {
+				for j := i; j <= n; j++ {
+					_ = Text(tokens, i, j)
+				}
+			}
+		} else {
+			_ = Text(tokens, 0, 0)
+			_ = Text(tokens, 0, n)
+			_ = Text(tokens, n, n)
+			_ = Text(tokens, 0, n/2)
+			_ = Text(tokens, n/2, n)
+		}
+	})
+}

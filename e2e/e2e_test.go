@@ -151,7 +151,6 @@ func TestTreasuryPaymentEndToEnd(t *testing.T) {
 		"STELFIN_DATABASE_URL":            db.DSN,
 		"STELFIN_NETWORK":                 "testnet",
 		"STELFIN_HORIZON_URL":             horizonURL,
-		"STELFIN_TREASURY_SEED":           operator.Seed(),
 		"STELFIN_WEBAUTH_SEED":            webAuth.Seed(),
 		"STELFIN_ASSET_CODE":              "USDC",
 		"STELFIN_ASSET_ISSUER":            issuer.Address(),
@@ -180,6 +179,7 @@ func TestTreasuryPaymentEndToEnd(t *testing.T) {
 	for k, v := range decoderEnv(model) {
 		env[k] = v
 	}
+	operatorKey(t, env, operator)
 	startServer(t, base, env)
 
 	// The command menu is published at boot, and Telegram rejects the whole

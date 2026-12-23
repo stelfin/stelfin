@@ -24,6 +24,7 @@
 //! transfers funds, and every check upstream still passes because the
 //! capability name did not change. Pinning the digest turns that into a refusal.
 
+mod events;
 mod grants;
 mod types;
 
@@ -87,14 +88,30 @@ impl ConnectorRegistry {
     /// nobody remembers adding survives three reviews.
     pub fn grant(env: Env, connector: Symbol, grant: Grant) -> Result<(), Error> {
         grants::require_admin(&env)?;
-        grants::grant(&env, &connector, &grant)
+        grants::grant(&env, &connector, &grant)?;
+        events::Granted {
+            connector,
+            not_before: grant.not_before,
+            not_after: grant.not_after,
+            per_call_limit: grant.per_call_limit,
+            daily_limit: grant.daily_limit,
+        }
+        .publish(&env);
+        Ok(())
     }
 
     /// Withdraws a grant, recording why.
     pub fn revoke(env: Env, connector: Symbol, reason: Symbol) -> Result<(), Error> {
         let admin = grants::admin(&env)?;
         admin.require_auth();
-        grants::revoke(&env, &admin, &connector, &reason)
+        grants::revoke(&env, &admin, &connector, &reason)?;
+        events::Revoked {
+            connector,
+            by: admin,
+            reason,
+        }
+        .publish(&env);
+        Ok(())
     }
 
     /// Reports a connector's grant, whether or not it is currently valid.
@@ -137,7 +154,9 @@ impl ConnectorRegistry {
         amount: i128,
     ) -> Result<(), Error> {
         grants::require_admin(&env)?;
-        grants::authorise(&env, &connector, &surface_digest, &endpoint_hash, amount)
+        grants::authorise(&env, &connector, &surface_digest, &endpoint_hash, amount)?;
+        events::Authorised { connector, amount }.publish(&env);
+        Ok(())
     }
 
     /// Reports what a connector may still move today.

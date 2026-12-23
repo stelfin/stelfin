@@ -5,12 +5,18 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 	"unicode/utf16"
 
 	"github.com/stelfin/stelfin/chat"
@@ -27,6 +33,13 @@ type stubAPI struct {
 	calls    []recordedCall
 	response map[string]string // method -> raw JSON response
 	status   map[string]int
+	once     map[string][]stubbedResponse // method -> answers given once each, first
+}
+
+// stubbedResponse is one answer the stub gives.
+type stubbedResponse struct {
+	body   string
+	status int
 }
 
 type recordedCall struct {
@@ -40,6 +53,7 @@ func newStubAPI(t *testing.T) *stubAPI {
 	s := &stubAPI{
 		response: map[string]string{},
 		status:   map[string]int{},
+		once:     map[string][]stubbedResponse{},
 	}
 	s.server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(io.LimitReader(r.Body, 1<<20))
@@ -50,6 +64,10 @@ func newStubAPI(t *testing.T) *stubAPI {
 		s.calls = append(s.calls, recordedCall{Method: method, Body: body, Path: r.URL.Path})
 		resp, ok := s.response[method]
 		code := s.status[method]
+		if queued := s.once[method]; len(queued) > 0 {
+			resp, code, ok = queued[0].body, queued[0].status, true
+			s.once[method] = queued[1:]
+		}
 		s.mu.Unlock()
 
 		if code == 0 {
@@ -71,6 +89,14 @@ func (s *stubAPI) respond(method, body string, status int) {
 	defer s.mu.Unlock()
 	s.response[method] = body
 	s.status[method] = status
+}
+
+// respondOnce queues an answer for the next call to method. Queued answers are
+// given in order, one call each, before whatever respond set.
+func (s *stubAPI) respondOnce(method, body string, status int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.once[method] = append(s.once[method], stubbedResponse{body: body, status: status})
 }
 
 func (s *stubAPI) callsTo(method string) []recordedCall {
@@ -871,5 +897,281 @@ func TestSendSplitsAReplyTooLongForOneMessage(t *testing.T) {
 		if body.ChatID != "42" {
 			t.Errorf("call %d went to chat %q, want the member's own", i, body.ChatID)
 		}
+	}
+}
+
+func TestParseTelegramFixtures(t *testing.T) {
+	tr := started(t, newStubAPI(t))
+	files, err := os.ReadDir("testdata")
+	if err != nil {
+		t.Fatalf("read testdata: %v", err)
+	}
+	type expected struct {
+		msgCount int
+		command  string
+		args     string
+		userID   string
+		handle   string
+		spaceID  string
+		isDM     bool
+		threadID string
+		options  string
+	}
+	cases := map[string]expected{
+		"01-private-start.json": {
+			msgCount: 1, command: "start", args: "", userID: "42", handle: "ada",
+			spaceID: "42", isDM: true, threadID: "", options: "map[]",
+		},
+		"02-group-command-at-bot.json": {
+			msgCount: 1, command: "balance", args: "", userID: "42", handle: "ada",
+			spaceID: "-1001234567890", isDM: false, threadID: "", options: "map[]",
+		},
+		"03-command-for-another-bot.json": {
+			msgCount: 0, command: "", args: "", userID: "42", handle: "ada",
+			spaceID: "", isDM: false, threadID: "", options: "map[]",
+		},
+		"04-reply-to-bot.json": {
+			msgCount: 1, command: "", args: "hello", userID: "42", handle: "ada",
+			spaceID: "-1001234567890", isDM: false, threadID: "", options: "map[]",
+		},
+
+		"05-forum-topic.json": {msgCount: 1, command: "start", args: "", userID: "42", handle: "ada", spaceID: "-1001234567890", isDM: false, threadID: "3000000001", options: "map[]"},
+		"06-text-mention-no-username.json": {
+			msgCount: 1, command: "", args: "mention ada", userID: "42", handle: "ada",
+			spaceID: "42", isDM: true, threadID: "", options: "map[user:42]",
+		},
+		"07-edited-message.json":        {msgCount: 0, command: "", args: "", userID: "", handle: "", spaceID: "", isDM: false, threadID: "", options: "map[]"},
+		"08-photo-with-caption.json":    {msgCount: 0, command: "", args: "", userID: "", handle: "", spaceID: "", isDM: false, threadID: "", options: "map[]"},
+		"09-new-chat-members.json":      {msgCount: 0, command: "", args: "", userID: "", handle: "", spaceID: "", isDM: false, threadID: "", options: "map[]"},
+		"10-my-chat-member.json":        {msgCount: 0, command: "", args: "", userID: "", handle: "", spaceID: "", isDM: false, threadID: "", options: "map[]"},
+		"11-migrate-to-supergroup.json": {msgCount: 0, command: "", args: "", userID: "", handle: "", spaceID: "", isDM: false, threadID: "", options: "map[]"},
+	}
+	for _, f := range files {
+		if !f.IsDir() && strings.HasSuffix(f.Name(), ".json") {
+			t.Run(f.Name(), func(t *testing.T) {
+				body, err := os.ReadFile(filepath.Join("testdata", f.Name()))
+				if err != nil {
+					t.Fatalf("read fixture: %v", err)
+				}
+				d, err := tr.Parse(body)
+				if err != nil {
+					t.Fatalf("Parse(%s): %v", f.Name(), err)
+				}
+				exp, ok := cases[f.Name()]
+				if !ok {
+					t.Fatalf("no expected output for %s", f.Name())
+				}
+				if len(d.Messages) != exp.msgCount {
+					t.Fatalf("got %d messages, want %d", len(d.Messages), exp.msgCount)
+				}
+				if exp.msgCount == 0 {
+					if d.Ack.Status != http.StatusOK {
+						t.Errorf("ack status = %d, want 200", d.Ack.Status)
+					}
+					return
+				}
+				m := d.Messages[0]
+				if m.Command != exp.command {
+					t.Errorf("Command: got %q, want %q", m.Command, exp.command)
+				}
+				if m.Args != exp.args {
+					t.Errorf("Args: got %q, want %q", m.Args, exp.args)
+				}
+				if m.Actor.UserID != exp.userID {
+					t.Errorf("Actor.UserID: got %q, want %q", m.Actor.UserID, exp.userID)
+				}
+				if m.Actor.Handle != exp.handle {
+					t.Errorf("Actor.Handle: got %q, want %q", m.Actor.Handle, exp.handle)
+				}
+				if m.Conversation.SpaceID != exp.spaceID {
+					t.Errorf("Conversation.SpaceID: got %q, want %q", m.Conversation.SpaceID, exp.spaceID)
+				}
+				if strconv.FormatBool(m.Conversation.IsDM) != strconv.FormatBool(exp.isDM) {
+					t.Errorf("Conversation.IsDM: got %v, want %v", m.Conversation.IsDM, exp.isDM)
+				}
+				if m.Conversation.ThreadID != exp.threadID {
+					t.Errorf("Conversation.ThreadID: got %q, want %q", m.Conversation.ThreadID, exp.threadID)
+				}
+				if fmt.Sprintf("%v", m.Options) != exp.options {
+					t.Errorf("Options: got %v, want %v", m.Options, exp.options)
+				}
+			})
+		}
+	}
+}
+
+func TestNewRejectsPollWithWebhookURL(t *testing.T) {
+	if _, err := New(Config{
+		Token:      "12345:TEST-TOKEN",
+		WebhookURL: "https://stelfin.example/webhook/telegram",
+		Poll:       true,
+	}); err == nil {
+		t.Fatal("accepted Poll=true together with WebhookURL")
+	}
+}
+
+// TestPollDeletesWebhookAdvancesOffsetParsesIdenticallyAndStopsOnCancel verifies
+// the entire local-development polling loop against a fake Bot API:
+//   - deleteWebhook is called before getUpdates (and setWebhook is never called)
+//   - offset advances to max(update_id)+1 across batches
+//   - each polled update parses identically to the webhook Parse path
+//   - cancelling the context stops the loop cleanly while a long poll is open
+//   - HTTP webhook deliveries are refused while polling mode is active
+func TestPollDeletesWebhookAdvancesOffsetParsesIdenticallyAndStopsOnCancel(t *testing.T) {
+	upd1 := groupUpdate(100, "send 5000 to ada", nil, botID)
+	upd2 := textUpdate(101, 42, 42, "private", "/balance")
+	// An update with no message still advances the offset so Telegram never
+	// redelivers it forever.
+	upd3 := []byte(`{"update_id":105}`)
+
+	var (
+		mu             sync.Mutex
+		order          []string
+		pollOffsets    []int64
+		pollCallCount  int
+		blockingCalled = make(chan struct{})
+	)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+		parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/"), "/")
+		method := parts[len(parts)-1]
+
+		mu.Lock()
+		order = append(order, method)
+		mu.Unlock()
+
+		w.Header().Set("Content-Type", "application/json")
+		switch method {
+		case "getMe":
+			_, _ = io.WriteString(w, `{"ok":true,"result":{"id":9000,"is_bot":true,"username":"stelfin_test_bot"}}`)
+		case "deleteWebhook":
+			_, _ = io.WriteString(w, `{"ok":true,"result":true}`)
+		case "getUpdates":
+			var req struct {
+				Offset         int64    `json:"offset"`
+				Timeout        int      `json:"timeout"`
+				AllowedUpdates []string `json:"allowed_updates"`
+			}
+			_ = json.Unmarshal(body, &req)
+
+			mu.Lock()
+			pollOffsets = append(pollOffsets, req.Offset)
+			pollCallCount++
+			callNum := pollCallCount
+			mu.Unlock()
+
+			switch callNum {
+			case 1:
+				_, _ = io.WriteString(w, `{"ok":true,"result":[`+string(upd1)+`,`+string(upd2)+`]}`)
+			case 2:
+				_, _ = io.WriteString(w, `{"ok":true,"result":[`+string(upd3)+`]}`)
+			default:
+				if callNum == 3 {
+					close(blockingCalled)
+				}
+				// Hold the long poll open until the client cancels.
+				<-r.Context().Done()
+			}
+		default:
+			_, _ = io.WriteString(w, `{"ok":true,"result":true}`)
+		}
+	}))
+	defer srv.Close()
+
+	tr, err := New(Config{
+		Token:            "12345:TEST-TOKEN",
+		APIURL:           srv.URL,
+		HTTPClient:       srv.Client(),
+		Poll:             true,
+		PollTimeout:      5 * time.Second,
+		PollRetryBackoff: 5 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	if err := tr.Start(context.Background()); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+
+	// Polling mode refuses HTTP webhook deliveries outright.
+	if _, err := tr.Verify(signedRequest(t, upd1)); !errors.Is(err, chat.ErrUnauthenticated) {
+		t.Fatalf("Verify in poll mode = %v, want ErrUnauthenticated", err)
+	}
+
+	// Reference parse results from the webhook path.
+	want1, err := tr.Parse(upd1)
+	if err != nil {
+		t.Fatalf("Parse(upd1): %v", err)
+	}
+	want2, err := tr.Parse(upd2)
+	if err != nil {
+		t.Fatalf("Parse(upd2): %v", err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	var (
+		gotMu sync.Mutex
+		got   []chat.Inbound
+	)
+	done := make(chan error, 1)
+	go func() {
+		done <- tr.Poll(ctx, func(_ context.Context, m chat.Inbound) {
+			gotMu.Lock()
+			got = append(got, m)
+			gotMu.Unlock()
+		})
+	}()
+
+	select {
+	case <-blockingCalled:
+	case <-time.After(3 * time.Second):
+		cancel()
+		t.Fatal("timed out waiting for third getUpdates call")
+	}
+
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("Poll returned error on cancel: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("Poll did not stop cleanly on context cancellation")
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+
+	// getMe (from Start), then deleteWebhook BEFORE any getUpdates, and never setWebhook.
+	if len(order) < 3 || order[0] != "getMe" || order[1] != "deleteWebhook" || order[2] != "getUpdates" {
+		t.Fatalf("Bot API call order = %v, want [getMe deleteWebhook getUpdates ...]", order)
+	}
+	for _, m := range order {
+		if m == "setWebhook" {
+			t.Fatalf("setWebhook was called in polling mode: %v", order)
+		}
+	}
+
+	wantOffsets := []int64{0, 102, 106}
+	if !reflect.DeepEqual(pollOffsets, wantOffsets) {
+		t.Fatalf("getUpdates offsets = %v, want %v", pollOffsets, wantOffsets)
+	}
+
+	gotMu.Lock()
+	defer gotMu.Unlock()
+	wantMsgs := append(want1.Messages, want2.Messages...)
+	if len(got) != len(wantMsgs) {
+		t.Fatalf("polled %d messages, want %d", len(got), len(wantMsgs))
+	}
+	for i := range got {
+		if got[i].ReceivedAt.IsZero() {
+			t.Errorf("polled message %d has zero ReceivedAt", i)
+		}
+		got[i].ReceivedAt = time.Time{}
+		wantMsgs[i].ReceivedAt = time.Time{}
+	}
+	if !reflect.DeepEqual(got, wantMsgs) {
+		t.Fatalf("polled messages differ from webhook Parse:\n got: %+v\nwant: %+v", got, wantMsgs)
 	}
 }

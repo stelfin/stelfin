@@ -9,7 +9,7 @@ import (
 	"github.com/stelfin/stelfin/connector"
 )
 
-// grants is a stand-in for the on-chain registry.
+// grants is a stand-in for the store of signed grants.
 type grants struct {
 	grant connector.Grant
 	err   error

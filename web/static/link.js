@@ -332,7 +332,9 @@
     });
   }
 
-  function explain(err, purpose) {
+  // explain names what went wrong. write is true for a submission, whose
+  // outcome the page cannot know when stelfin does not answer. See outcome.js.
+  function explain(err, purpose, write) {
     if (err.status === 409 && purpose === POLICY) {
       return [
         "The policy changed while this was being signed.",
@@ -369,7 +371,7 @@
       case 503:
         return ["Linking is not available.", "This deployment has no web-auth key configured."];
       default:
-        return ["Something went wrong.", "Nothing was changed — please try again in a moment."];
+        return StelfinOutcome.fallback(err, { write: Boolean(write) });
     }
   }
 
@@ -396,7 +398,7 @@
       $("done").hidden = false;
       return true;
     } catch (err) {
-      const [title, detail] = explain(err, purpose);
+      const [title, detail] = explain(err, purpose, true);
       // A treasury envelope short of its threshold leaves the page usable, so
       // the next signature can be pasted into the same box.
       notice(title, detail, err.status === 400 && collected(purpose));

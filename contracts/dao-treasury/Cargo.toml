@@ -14,3 +14,6 @@ soroban-sdk = { workspace = true }
 
 [dev-dependencies]
 soroban-sdk = { workspace = true, features = ["testutils"] }
+# Property tests only. A dev-dependency never reaches the WASM, so the release
+# hash does not move.
+proptest = { version = "1.12", default-features = false, features = ["std"] }

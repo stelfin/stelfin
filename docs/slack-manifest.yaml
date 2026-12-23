@@ -1,0 +1,263 @@
+# The Slack app stelfin runs as. Replace YOUR_STELFIN_HOST (the host in
+# STELFIN_BASE_URL) in every line, then create the app from this manifest.
+# docs/running-locally.md has the steps.
+#
+# An app may declare 50 slash commands. Anything not listed here is reached as
+# /stelfin <command>, for example /stelfin agent-token ops.
+display_information:
+  name: stelfin
+  description: Run a Stellar treasury from chat
+features:
+  bot_user:
+    display_name: stelfin
+    always_online: true
+  app_home:
+    messages_tab_enabled: true
+    messages_tab_read_only_enabled: false
+  slash_commands:
+    - command: /stelfin
+      description: "Run any stelfin command"
+      usage_hint: "<command> [arguments]"
+      url: https://YOUR_STELFIN_HOST/webhook/slack
+      should_escape: true
+    - command: /allow
+      description: "Propose an address the treasury may pay"
+      usage_hint: "<address>"
+      url: https://YOUR_STELFIN_HOST/webhook/slack
+      should_escape: false
+    - command: /approve
+      description: "Get your link to sign an open proposal, or vote"
+      usage_hint: "[id]"
+      url: https://YOUR_STELFIN_HOST/webhook/slack
+      should_escape: false
+    - command: /balance
+      description: "Show what the treasury and your wallet hold"
+      url: https://YOUR_STELFIN_HOST/webhook/slack
+      should_escape: false
+    - command: /cancel
+      description: "Withdraw an open proposal"
+      usage_hint: "[id]"
+      url: https://YOUR_STELFIN_HOST/webhook/slack
+      should_escape: false
+    - command: /claim
+      description: "Attach this chat account to a member, using a code"
+      usage_hint: "<code>"
+      url: https://YOUR_STELFIN_HOST/webhook/slack
+      should_escape: false
+    - command: /connect
+      description: "Add another space to this workspace"
+      usage_hint: "[code]"
+      url: https://YOUR_STELFIN_HOST/webhook/slack
+      should_escape: false
+    - command: /connector
+      description: "Add, set up, grant, revoke or remove a connector"
+      usage_hint: "<action> <name>"
+      url: https://YOUR_STELFIN_HOST/webhook/slack
+      should_escape: false
+    - command: /connectors
+      description: "List this workspace's connectors"
+      url: https://YOUR_STELFIN_HOST/webhook/slack
+      should_escape: false
+    - command: /contract
+      description: "Allow or remove a third-party contract"
+      usage_hint: "<action> [address] [label]"
+      url: https://YOUR_STELFIN_HOST/webhook/slack
+      should_escape: false
+    - command: /contracts
+      description: "List the contracts this workspace may call"
+      url: https://YOUR_STELFIN_HOST/webhook/slack
+      should_escape: false
+    - command: /create-treasury
+      description: "Create a treasury its members vote in"
+      usage_hint: "<name>"
+      url: https://YOUR_STELFIN_HOST/webhook/slack
+      should_escape: false
+    - command: /deposit
+      description: "Move money from your wallet into the treasury"
+      usage_hint: "<amount> [asset]"
+      url: https://YOUR_STELFIN_HOST/webhook/slack
+      should_escape: false
+    - command: /disallow
+      description: "Propose that the treasury stop paying an address"
+      usage_hint: "<address>"
+      url: https://YOUR_STELFIN_HOST/webhook/slack
+      should_escape: false
+    - command: /execute
+      description: "Carry out a proposal that has enough signatures or votes"
+      usage_hint: "[id]"
+      url: https://YOUR_STELFIN_HOST/webhook/slack
+      should_escape: false
+    - command: /forget
+      description: "Remove a saved recipient"
+      usage_hint: "<name>"
+      url: https://YOUR_STELFIN_HOST/webhook/slack
+      should_escape: false
+    - command: /grant
+      description: "Give a member a role here"
+      usage_hint: "<@person> <role>"
+      url: https://YOUR_STELFIN_HOST/webhook/slack
+      should_escape: true
+    - command: /help
+      description: "List what stelfin can do"
+      url: https://YOUR_STELFIN_HOST/webhook/slack
+      should_escape: false
+    - command: /invoke
+      description: "Propose a call to an allowed contract"
+      usage_hint: "<contract> <function> [arguments]"
+      url: https://YOUR_STELFIN_HOST/webhook/slack
+      should_escape: false
+    - command: /limits
+      description: "Show or set spend limits on treasury proposals"
+      usage_hint: "[payment] [daily]"
+      url: https://YOUR_STELFIN_HOST/webhook/slack
+      should_escape: false
+    - command: /link
+      description: "Prove you control a Stellar address"
+      usage_hint: "<address>"
+      url: https://YOUR_STELFIN_HOST/webhook/slack
+      should_escape: false
+    - command: /link-code
+      description: "Get a code to attach another chat account to you"
+      url: https://YOUR_STELFIN_HOST/webhook/slack
+      should_escape: false
+    - command: /link-treasury
+      description: "Prove this workspace controls an account"
+      usage_hint: "<address>"
+      url: https://YOUR_STELFIN_HOST/webhook/slack
+      should_escape: false
+    - command: /members
+      description: "List members and their roles"
+      url: https://YOUR_STELFIN_HOST/webhook/slack
+      should_escape: false
+    - command: /pay
+      description: "Propose a payment from the treasury"
+      usage_hint: "<amount> <to> [memo]"
+      url: https://YOUR_STELFIN_HOST/webhook/slack
+      should_escape: false
+    - command: /payroll
+      description: "Read a payroll from a connector, as a draft"
+      usage_hint: "<connector> [what]"
+      url: https://YOUR_STELFIN_HOST/webhook/slack
+      should_escape: false
+    - command: /policy
+      description: "Show or change the treasury's approval rules"
+      usage_hint: "[change]"
+      url: https://YOUR_STELFIN_HOST/webhook/slack
+      should_escape: false
+    - command: /proposals
+      description: "List recent proposals"
+      url: https://YOUR_STELFIN_HOST/webhook/slack
+      should_escape: false
+    - command: /propose
+      description: "Put a draft payroll to the treasury's signers"
+      usage_hint: "<draft>"
+      url: https://YOUR_STELFIN_HOST/webhook/slack
+      should_escape: false
+    - command: /read
+      description: "Show what a connector returns"
+      usage_hint: "<connector> [what]"
+      url: https://YOUR_STELFIN_HOST/webhook/slack
+      should_escape: false
+    - command: /reclaim
+      description: "Hand back the wallet stelfin provisioned for you"
+      url: https://YOUR_STELFIN_HOST/webhook/slack
+      should_escape: false
+    - command: /reject
+      description: "Vote against a proposal"
+      usage_hint: "<id>"
+      url: https://YOUR_STELFIN_HOST/webhook/slack
+      should_escape: false
+    - command: /restore
+      description: "Propose restoring archived contract state"
+      usage_hint: "<contract> <function>"
+      url: https://YOUR_STELFIN_HOST/webhook/slack
+      should_escape: false
+    - command: /revoke
+      description: "Take a member's role away"
+      usage_hint: "<@person>"
+      url: https://YOUR_STELFIN_HOST/webhook/slack
+      should_escape: true
+    - command: /rules
+      description: "Show or change the treasury's rules"
+      url: https://YOUR_STELFIN_HOST/webhook/slack
+      should_escape: false
+    - command: /save
+      description: "Save an address under a name"
+      usage_hint: "<name> <address>"
+      url: https://YOUR_STELFIN_HOST/webhook/slack
+      should_escape: false
+    - command: /saved
+      description: "List the recipients you have saved"
+      url: https://YOUR_STELFIN_HOST/webhook/slack
+      should_escape: false
+    - command: /send
+      description: "Send from your own wallet, in your own words"
+      usage_hint: "<what>"
+      url: https://YOUR_STELFIN_HOST/webhook/slack
+      should_escape: false
+    - command: /setup
+      description: "Register this workspace with stelfin"
+      usage_hint: "<name>"
+      url: https://YOUR_STELFIN_HOST/webhook/slack
+      should_escape: false
+    - command: /spend
+      description: "Pay under the treasury's allowance, without a proposal"
+      usage_hint: "<amount> <to>"
+      url: https://YOUR_STELFIN_HOST/webhook/slack
+      should_escape: false
+    - command: /statement
+      description: "Download the treasury's statement for a period"
+      usage_hint: "[period]"
+      url: https://YOUR_STELFIN_HOST/webhook/slack
+      should_escape: false
+    - command: /stop
+      description: "Propose stopping a proposal that has passed"
+      usage_hint: "<id>"
+      url: https://YOUR_STELFIN_HOST/webhook/slack
+      should_escape: false
+    - command: /swap
+      description: "Quote, then propose, swapping one asset for another"
+      usage_hint: "<amount> <from> <to>"
+      url: https://YOUR_STELFIN_HOST/webhook/slack
+      should_escape: false
+    - command: /treasuries
+      description: "List the accounts this workspace has proved"
+      url: https://YOUR_STELFIN_HOST/webhook/slack
+      should_escape: false
+    - command: /trust
+      description: "Propose that the treasury can hold an asset"
+      usage_hint: "<asset>"
+      url: https://YOUR_STELFIN_HOST/webhook/slack
+      should_escape: false
+    - command: /untrust
+      description: "Propose closing one of the treasury's trustlines"
+      usage_hint: "<asset>"
+      url: https://YOUR_STELFIN_HOST/webhook/slack
+      should_escape: false
+    - command: /voter
+      description: "Propose giving a member a vote, or changing it"
+      usage_hint: "<member> [weight]"
+      url: https://YOUR_STELFIN_HOST/webhook/slack
+      should_escape: false
+    - command: /whoami
+      description: "Show who stelfin thinks you are here"
+      url: https://YOUR_STELFIN_HOST/webhook/slack
+      should_escape: false
+    - command: /drafts
+      description: "List recent draft payrolls"
+      url: https://YOUR_STELFIN_HOST/webhook/slack
+      should_escape: false
+oauth_config:
+  scopes:
+    bot:
+      - app_mentions:read
+      - chat:write
+      - commands
+      - im:history
+      - users:read
+settings:
+  event_subscriptions:
+    request_url: https://YOUR_STELFIN_HOST/webhook/slack
+    bot_events:
+      - app_mention
+      - message.im

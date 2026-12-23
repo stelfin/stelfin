@@ -1,0 +1,21 @@
+{
+  "id": "100000000000000002",
+  "type": 2,
+  "token": "interaction-token",
+  "guild_id": "111111111111111111",
+  "channel_id": "222222222222222222",
+  "data": {
+    "id": "300000000000000002",
+    "name": "send",
+    "options": [
+      {"name": "amount", "type": 4, "value": "50"},
+      {"name": "token", "type": 3, "value": "USDC"}
+    ]
+  },
+  "member": {
+    "user": {"id": "420000000000000001", "bot": false, "username": "bob"},
+    "roles": [],
+    "permissions": "0"
+  },
+  "user": {"id": "420000000000000001", "bot": false, "username": "bob"}
+}

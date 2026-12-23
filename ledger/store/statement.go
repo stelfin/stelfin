@@ -48,6 +48,10 @@ type StatementLine struct {
 	// another treasury's, "outside this workspace", "network fee". Never an
 	// internal reference.
 	Counterparty string
+	// CounterpartyAddress is the outside address, and Memo the transaction's
+	// memo. Both are empty where neither was recorded.
+	CounterpartyAddress string
+	Memo                string
 	// Proposal is the proposal that carried this movement, or zero.
 	Proposal ProposalID
 }
@@ -85,26 +89,9 @@ func (s *Store) Statement(
 	if !from.Before(until) {
 		return Statement{}, fmt.Errorf("store: a statement from %s until %s covers no time", from, until)
 	}
-	treasury, err := s.Treasury(ctx, org, id)
+	treasury, account, since, err := s.treasuryAccount(ctx, org, id)
 	if err != nil {
 		return Statement{}, err
-	}
-
-	// Through the watch, and only a treasury's: an address the books follow as
-	// somebody's wallet is that person's history, not this treasury's.
-	var account ledger.AccountID
-	var since time.Time
-	err = s.pool.QueryRow(ctx, `
-		SELECT ledger_account_id, created_at
-		  FROM tracked_addresses
-		 WHERE address = $1 AND org_id = $2 AND role = $3`,
-		treasury.Address, int64(org), RoleTreasury,
-	).Scan(&account, &since)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return Statement{}, fmt.Errorf("%w: %s", ErrNotInBooks, treasury.Address)
-	}
-	if err != nil {
-		return Statement{}, fmt.Errorf("store: statement account for %s: %w", treasury.Address, err)
 	}
 
 	opening, err := s.openingBalances(ctx, org, account, from)
@@ -193,23 +180,48 @@ type statementRow struct {
 	asset ledger.AssetID
 }
 
-// statementLines reads every movement on account in [from, until), oldest
-// first, with who was on the other side and which proposal carried it.
-func (s *Store) statementLines(
-	ctx context.Context, org ledger.OrgID, account ledger.AccountID, from, until time.Time,
-) ([]statementRow, error) {
-	// The counterparty is named by what it is, never by an internal reference:
-	// a member by their name here, a treasury by its own, and the accounts the
-	// books keep for the outside world, fees, trades and reserves by what they
-	// stand for.
-	//
-	// A proposal is matched on either hash it carries: the envelope its
-	// approvers signed, and what was submitted, which differs when the
-	// operator wrapped it to pay the fee.
-	rows, err := s.pool.Query(ctx, `
-		SELECT t.id, t.kind, t.occurred_at, COALESCE(t.external_ref, ''),
-		       e.asset_id, e.amount,
-		       COALESCE((
+// TreasuryAccount returns the ledger account the books keep a treasury's
+// movements on. ErrNotInBooks if these books do not follow it.
+func (s *Store) TreasuryAccount(ctx context.Context, org ledger.OrgID, id TreasuryID) (ledger.AccountID, error) {
+	_, account, _, err := s.treasuryAccount(ctx, org, id)
+	return account, err
+}
+
+func (s *Store) treasuryAccount(
+	ctx context.Context, org ledger.OrgID, id TreasuryID,
+) (Treasury, ledger.AccountID, time.Time, error) {
+	treasury, err := s.Treasury(ctx, org, id)
+	if err != nil {
+		return Treasury{}, 0, time.Time{}, err
+	}
+
+	// Through the watch, and only a treasury's: an address the books follow as
+	// somebody's wallet is that person's history, not this treasury's.
+	var account ledger.AccountID
+	var since time.Time
+	err = s.pool.QueryRow(ctx, `
+		SELECT ledger_account_id, created_at
+		  FROM tracked_addresses
+		 WHERE address = $1 AND org_id = $2 AND role = $3`,
+		treasury.Address, int64(org), RoleTreasury,
+	).Scan(&account, &since)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Treasury{}, 0, time.Time{}, fmt.Errorf("%w: %s", ErrNotInBooks, treasury.Address)
+	}
+	if err != nil {
+		return Treasury{}, 0, time.Time{}, fmt.Errorf("store: statement account for %s: %w", treasury.Address, err)
+	}
+	return treasury, account, since, nil
+}
+
+// counterpartySQL names who was on the other side of ledger entry e in
+// transaction t, in words: a member by their name here, a treasury by its own,
+// and the accounts the books keep for the outside world, fees, trades and
+// reserves by what they stand for. Never an internal reference. Empty for a
+// movement with no other side in the same asset.
+//
+// One expression, so /statement and /history name a counterparty the same way.
+const counterpartySQL = `COALESCE((
 		           SELECT string_agg(DISTINCT CASE a.kind
 		                      WHEN 'treasury' THEN a.name
 		                      WHEN 'member' THEN COALESCE((
@@ -228,7 +240,22 @@ func (s *Store) statementLines(
 		             JOIN ledger_accounts a ON a.id = o.account_id
 		            WHERE o.transaction_id = t.id
 		              AND o.asset_id = e.asset_id
-		              AND o.account_id <> e.account_id), ''),
+		              AND o.account_id <> e.account_id), '')`
+
+// statementLines reads every movement on account in [from, until), oldest
+// first, with who was on the other side and which proposal carried it.
+func (s *Store) statementLines(
+	ctx context.Context, org ledger.OrgID, account ledger.AccountID, from, until time.Time,
+) ([]statementRow, error) {
+	// The counterparty is named by counterpartySQL, as /history names it.
+	//
+	// A proposal is matched on either hash it carries: the envelope its
+	// approvers signed, and what was submitted, which differs when the
+	// operator wrapped it to pay the fee.
+	rows, err := s.pool.Query(ctx, `
+		SELECT t.id, t.kind, t.occurred_at, COALESCE(t.external_ref, ''),
+		       e.asset_id, e.amount, COALESCE(c.address, ''), COALESCE(c.memo, ''),
+		       `+counterpartySQL+`,
 		       COALESCE((
 		           SELECT p.id FROM proposals p
 		            WHERE p.org_id = t.org_id
@@ -238,6 +265,7 @@ func (s *Store) statementLines(
 		            LIMIT 1), 0)
 		  FROM ledger_entries e
 		  JOIN ledger_transactions t ON t.id = e.transaction_id
+		  LEFT JOIN ledger_counterparties c ON c.transaction_id = t.id
 		 WHERE e.account_id = $1 AND t.org_id = $2
 		   AND t.occurred_at >= $3 AND t.occurred_at < $4
 		 ORDER BY t.occurred_at, t.id, e.id
@@ -253,7 +281,8 @@ func (s *Store) statementLines(
 		var r statementRow
 		var proposal int64
 		if err := rows.Scan(&r.TxID, &r.Kind, &r.OccurredAt, &r.ExternalRef,
-			&r.asset, &r.Amount, &r.Counterparty, &proposal); err != nil {
+			&r.asset, &r.Amount, &r.CounterpartyAddress, &r.Memo,
+			&r.Counterparty, &proposal); err != nil {
 			return nil, fmt.Errorf("store: scan statement line: %w", err)
 		}
 		r.OccurredAt = r.OccurredAt.UTC()

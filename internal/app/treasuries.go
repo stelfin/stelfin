@@ -6,11 +6,11 @@ import (
 	"log/slog"
 
 	"github.com/stellar/go-stellar-sdk/keypair"
-	"github.com/stellar/go-stellar-sdk/txnbuild"
 
 	"github.com/stelfin/stelfin/api"
 	"github.com/stelfin/stelfin/contracts"
 	"github.com/stelfin/stelfin/internal/config"
+	"github.com/stelfin/stelfin/signer"
 )
 
 // contractTreasuriesFor works out whether this deployment can hold a treasury
@@ -27,7 +27,7 @@ import (
 // and a variable that could point it at other code would be a way to hand a
 // workspace a treasury that is not the one this source describes.
 func contractTreasuriesFor(
-	cfg *config.Config, operator *keypair.Full, log *slog.Logger,
+	cfg *config.Config, operator signer.Signer, operatorAddress string, log *slog.Logger,
 ) (*api.ContractTreasuryConfig, error) {
 	if !cfg.HasSoroban() {
 		log.Info("no soroban rpc configured; treasuries held by a contract are not offered")
@@ -43,22 +43,25 @@ func contractTreasuriesFor(
 		return nil, err
 	}
 
-	relay := operator
+	relay, relayAddress := operator, operatorAddress
 	if cfg.RelaySeed != "" {
-		relay, err = keypair.ParseFull(cfg.RelaySeed)
+		kp, err := keypair.ParseFull(cfg.RelaySeed)
 		if err != nil {
 			return nil, fmt.Errorf("parse relay seed: %w", err)
 		}
+		relay, err = signer.NewLocal(cfg.RelaySeed, cfg.NetworkPassphrase, true)
+		if err != nil {
+			return nil, err
+		}
+		relayAddress = kp.Address()
 	}
 	log.Info("treasuries held by a contract are available",
-		"wasm_hash", deployment.WasmHash, "relay", relay.Address(),
-		"relay_is_operator", relay.Address() == operator.Address())
+		"wasm_hash", deployment.WasmHash, "relay", relayAddress,
+		"relay_is_operator", relayAddress == operatorAddress)
 
 	return &api.ContractTreasuryConfig{
 		WasmHash:     deployment.WasmHash,
-		RelayAddress: relay.Address(),
-		SignRelay: func(tx *txnbuild.Transaction) (*txnbuild.Transaction, error) {
-			return tx.Sign(cfg.NetworkPassphrase, relay)
-		},
+		RelayAddress: relayAddress,
+		SignRelay:    signTransaction(relay, cfg.NetworkPassphrase),
 	}, nil
 }

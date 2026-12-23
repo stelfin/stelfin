@@ -24,7 +24,9 @@ import (
 func readTools() []Tool {
 	return []Tool{
 		{
-			Name: "stelfin_balances",
+			Name:        "stelfin_balances",
+			Title:       "Treasury balances",
+			Annotations: readOnly(true),
 			Description: "What the workspace's treasuries hold, per account and asset, " +
 				"read from the network at the moment of the call. " +
 				"Amounts are exact decimal strings, never numbers.",
@@ -33,7 +35,9 @@ func readTools() []Tool {
 			Run:         balances,
 		},
 		{
-			Name: "stelfin_treasuries",
+			Name:        "stelfin_treasuries",
+			Title:       "Treasury accounts",
+			Annotations: readOnly(false),
 			Description: "The accounts this workspace has proved control of, " +
 				"and the signing weight each needs to spend.",
 			InputSchema: schema(nil, nil),
@@ -41,7 +45,9 @@ func readTools() []Tool {
 			Run:         treasuries,
 		},
 		{
-			Name: "stelfin_history",
+			Name:        "stelfin_history",
+			Title:       "Ledger history",
+			Annotations: readOnly(false),
 			Description: "Recent movements in the workspace's ledger, newest first. " +
 				"Amounts are exact decimal strings.",
 			InputSchema: schema(map[string]any{
@@ -56,7 +62,9 @@ func readTools() []Tool {
 			Run:  history,
 		},
 		{
-			Name: "stelfin_proposals",
+			Name:        "stelfin_proposals",
+			Title:       "Treasury proposals",
+			Annotations: readOnly(false),
 			Description: "Recent treasury proposals and where each stands. " +
 				"Reading one does not approve it.",
 			InputSchema: schema(map[string]any{
@@ -71,6 +79,13 @@ func readTools() []Tool {
 			Run:  proposals,
 		},
 	}
+}
+
+// readOnly is the hints for a read tool. openWorld says whether it reaches past
+// this deployment: balances asks the Stellar network through Holdings, and the
+// other reads answer from this deployment's own database.
+func readOnly(openWorld bool) *Annotations {
+	return &Annotations{ReadOnly: true, Idempotent: true, OpenWorld: openWorld}
 }
 
 // schema builds a JSON Schema object for a tool's arguments.

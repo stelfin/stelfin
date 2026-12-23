@@ -18,7 +18,7 @@ Describe how you imagine this feature working.
 ## Custody / trust-boundary impact
 Does this touch intent verification, settlement, the ledger, or how a user
 confirms a payment? If so, explain how it preserves the non-custodial model
-(see [DESIGN.md](../../DESIGN.md)) — this is required for anything on the
+(see [docs/architecture.md](../../docs/architecture.md)) — this is required for anything on the
 money-movement path.
 
 ## Alternative Solutions

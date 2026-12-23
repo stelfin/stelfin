@@ -66,7 +66,8 @@ type ApprovalRules struct {
 	Hold time.Duration
 }
 
-// Listed returns the payee with this address, if there is one.
+// Listed returns the payee with this address, if there is one. Payees are G…
+// accounts, so a muxed address has to be resolved to its account first.
 func (r ApprovalRules) Listed(address string) (PolicyPayee, bool) {
 	for _, p := range r.Payees {
 		if p.Address == address {

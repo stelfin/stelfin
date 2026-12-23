@@ -165,6 +165,20 @@
       <div class="row"><dt>Sequence</dt><dd id="sequence"></dd></div>
     </dl>
 
+    <section id="payout" hidden>
+      <h2>Bank payout</h2>
+      <p class="note">What the anchor says. Your browser cannot check these from the envelope.</p>
+      <dl>
+        <div class="row"><dt>Anchor</dt><dd id="payoutAnchor" translate="no"></dd></div>
+        <div class="row"><dt>Payee receives</dt><dd id="payoutReceives"></dd></div>
+        <div class="row"><dt>Anchor's fee</dt><dd id="payoutFee"></dd></div>
+        <div class="row"><dt>Rate</dt><dd id="payoutRate"></dd></div>
+        <div class="row"><dt>Rate good until</dt><dd id="payoutExpires"></dd></div>
+        <div class="row" id="payoutStatedRow" hidden><dt>Its record says</dt><dd id="payoutStated"></dd></div>
+        <div class="row"><dt>Anchor reference</dt><dd><code id="payoutReference" translate="no"></code></dd></div>
+      </dl>
+    </section>
+
     <h2>Who has signed</h2>
     <ul class="people" id="signed"></ul>
     <h2>Still to sign</h2>
@@ -223,6 +237,7 @@
 <script src="/static/clipboard.js"></script>
 <script src="/static/freighter-api.min.js"></script>
 <script src="/static/wallet.js"></script>
+<script src="/static/outcome.js"></script>
 <script src="/static/approve.js"></script>
 </body>
 </html>

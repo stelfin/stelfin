@@ -9,8 +9,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/stellar/go-stellar-sdk/strkey"
-
 	"github.com/stelfin/stelfin/connector"
 	"github.com/stelfin/stelfin/internal/money"
 	"github.com/stelfin/stelfin/ledger/store"
@@ -220,9 +218,9 @@ func (s *Service) resolveDestination(
 	switch {
 	case trimmed == "":
 		return "", "", errors.New("it has no destination")
-	case strkey.IsValidEd25519PublicKey(trimmed):
+	case settlement.ValidDestination(trimmed):
 		return trimmed, trimmed, nil
-	case strings.HasPrefix(trimmed, "G"):
+	case strings.HasPrefix(trimmed, "G"), looksMuxed(trimmed):
 		// Looks like an address and is not one. Said precisely, because a
 		// mistyped address read as a label would search the address book for
 		// something nobody named and report "not found", which sends a person
@@ -246,6 +244,12 @@ func (s *Service) resolveDestination(
 			"%q is not a saved recipient in this workspace", clipCell(trimmed))
 	}
 	return found, foundLabel, nil
+}
+
+// looksMuxed reports text that was meant as a muxed address. By its length as
+// well as its first letter, because plenty of names begin with an M.
+func looksMuxed(text string) bool {
+	return strings.HasPrefix(text, "M") && len(text) > 56 && !strings.ContainsAny(text, " \t")
 }
 
 // clipCell bounds what an error quotes back from a cell.
@@ -384,7 +388,7 @@ func (s *Service) proposeBatch(
 		ExpiresAt:   time.Unix(tx.Timebounds().MaxTime, 0).UTC(),
 	})
 	if err != nil {
-		return nil, err
+		return nil, ceilingRefusal(err)
 	}
 	return s.viewOf(ctx, scope, proposal, treasury, tx, described.Description)
 }

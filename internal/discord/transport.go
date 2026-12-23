@@ -125,6 +125,10 @@ type Transport struct {
 	http          *http.Client
 	now           func() time.Time
 	recipients    Recipients
+
+	// sleep waits out a rate limit. A field so a test can observe the wait
+	// instead of sitting through it.
+	sleep func(ctx context.Context, d time.Duration) error
 }
 
 // New returns a Transport.
@@ -164,6 +168,7 @@ func New(cfg Config) (*Transport, error) {
 		http:          client,
 		now:           now,
 		recipients:    cfg.Recipients,
+		sleep:         sleepContext,
 	}, nil
 }
 
@@ -648,6 +653,10 @@ type applicationCommandOption struct {
 // A bulk overwrite, so a command removed from the code disappears from the
 // guild rather than lingering as something a member can still invoke.
 func (d *Transport) RegisterCommands(ctx context.Context, cmds []chat.Command) error {
+	if err := ValidateCommands(cmds); err != nil {
+		return err
+	}
+
 	out := make([]applicationCommand, 0, len(cmds))
 	for _, c := range cmds {
 		entry := applicationCommand{

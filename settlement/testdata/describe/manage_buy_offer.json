@@ -1,0 +1,6 @@
+{
+  "name": "manage_buy_offer",
+  "xdr": "AAAAAgAAAACKiOPddAnxlf1S2y08ul1yymcJvx2UEhvzdIgBtA9vXAAAJxAAAAAAAAAAKgAAAAEAAAAAZVPxAAAAAABlU/G0AAAAAAAAAAEAAAAAAAAADAAAAAAAAAABVVNEQwAAAADtSSjGKNHCxurpAziQWZVhKVknOlxj+TY2wUYUrIc30QAAAAAdzWUAAAAAAwAAAAcAAAAAAAAAAAAAAAAAAAAA",
+  "network": "Test SDF Network ; September 2015",
+  "canonical": "stelfin-tx-description-1\nkind\ttx\nnetwork\tTest SDF Network ; September 2015\nsource\tGCFIRY65OQE7DFP5KLNS2PF2LVZMUZYJX4OZIEQ36N2IQANUB5XVYOJR\nsequence\t42\nfee\t10000\nmin_time\t1700000000\nmax_time\t1700000180\nmemo\tnone\t\noperations\t1\nop\t0\tmanage_buy_offer\tGCFIRY65OQE7DFP5KLNS2PF2LVZMUZYJX4OZIEQ36N2IQANUB5XVYOJR\nfield\t0\tselling\tasset\tnative\nfield\t0\tbuying\tasset\tUSDC:GDWUSKGGFDI4FRXK5EBTRECZSVQSSWJHHJOGH6JWG3AUMFFMQ435DIAG\nfield\t0\tamount\tamount\t50.0000000\nfield\t0\tprice\tprice\t3/7\nfield\t0\toffer\tnumber\t0\nhash\tc5325ba90dddb126c0d9462394b576d6fea42adc727c4440df4b821e0f47d786\n"
+}

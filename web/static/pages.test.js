@@ -32,15 +32,26 @@ const NEEDS = {
   "freighter-api.min.js": [],
   // Signs with a wallet in the browser, and checks what it gets back.
   "wallet.js": ["stellar-sdk.min.js", "freighter-api.min.js", "chain.js"],
+  // What a page may say when a request fails in a way it does not recognise.
+  "outcome.js": [],
   // Finds the key this device holds for a wallet, by the wallet's address.
   "devicekey.js": ["stellar-sdk.min.js"],
-  "approve.js": ["linktoken.js", "stellar-sdk.min.js", "describe.js", "policy.js", "chain.js", "clipboard.js", "wallet.js"],
-  "reclaim.js": ["linktoken.js", "stellar-sdk.min.js", "describe.js", "policy.js", "devicekey.js", "chain.js", "clipboard.js", "wallet.js"],
-  "confirm.js": ["linktoken.js", "stellar-sdk.min.js", "devicekey.js", "chain.js", "clipboard.js", "wallet.js"],
+  "approve.js": [
+    "linktoken.js", "stellar-sdk.min.js", "describe.js", "policy.js", "chain.js", "clipboard.js", "wallet.js",
+    "outcome.js",
+  ],
+  "reclaim.js": [
+    "linktoken.js", "stellar-sdk.min.js", "describe.js", "policy.js", "devicekey.js", "chain.js", "clipboard.js",
+    "wallet.js", "outcome.js",
+  ],
+  "confirm.js": ["linktoken.js", "stellar-sdk.min.js", "devicekey.js", "chain.js", "clipboard.js", "wallet.js", "outcome.js"],
   "enroll.js": ["linktoken.js", "stellar-sdk.min.js"],
-  "link.js": ["linktoken.js", "stellar-sdk.min.js", "devicekey.js", "chain.js", "clipboard.js", "wallet.js"],
+  "link.js": ["linktoken.js", "stellar-sdk.min.js", "devicekey.js", "chain.js", "clipboard.js", "wallet.js", "outcome.js"],
   // Reads a call to a treasury contract out of its description, or refuses.
   "treasury.js": ["stellar-sdk.min.js"],
+  // Reads a change to a smart account's rules out of its description, or
+  // refuses. Built on treasury.js's value readers.
+  "smartaccount.js": ["treasury.js"],
   // Reads what a statement file covers, for the page to say before saving it.
   "statementfile.js": [],
   "statement.js": ["linktoken.js", "statementfile.js"],

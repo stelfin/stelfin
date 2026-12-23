@@ -173,6 +173,8 @@ func (c *Client) PrepareExtension(
 			ErrResourceFeeTooHigh, sim.MinResourceFee, ceiling)
 	}
 
+	// This extension's own ceiling, lower than the one Assemble holds every
+	// footprint to, and so checked first, on the number that will be bid.
 	var data xdr.SorobanTransactionData
 	if err := xdr.SafeUnmarshalBase64(sim.TransactionData, &data); err != nil {
 		return nil, fmt.Errorf("settlement: decode extension footprint: %w", err)
@@ -180,19 +182,12 @@ func (c *Client) PrepareExtension(
 	if fee := money.Stroops(data.ResourceFee); fee > ceiling {
 		return nil, fmt.Errorf("%w: the footprint bids %s", ErrResourceFeeTooHigh, fee)
 	}
-	extend.Ext = xdr.TransactionExt{V: 1, SorobanData: &data}
 
-	// The same sequence number the simulation ran against: see Assemble.
-	account := built.SourceAccount()
-	assembled, err := txnbuild.NewTransaction(txnbuild.TransactionParams{
-		SourceAccount:        &account,
-		IncrementSequenceNum: false,
-		BaseFee:              c.baseFee,
-		Preconditions:        txnbuild.Preconditions{TimeBounds: built.Timebounds()},
-		Operations:           []txnbuild.Operation{extend},
-	})
+	// The rest is Assemble's: the footprint written in, the sequence the
+	// simulation ran against kept, the time bounds carried.
+	assembled, err := c.Assemble(built, sim)
 	if err != nil {
-		return nil, fmt.Errorf("settlement: assemble extension: %w", err)
+		return nil, err
 	}
 	return &PreparedExtension{Transaction: assembled, ResourceFee: sim.MinResourceFee}, nil
 }

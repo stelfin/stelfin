@@ -57,12 +57,12 @@ func TestActorRefIgnoresTheHandle(t *testing.T) {
 }
 
 func TestChannelValidRejectsUnknown(t *testing.T) {
-	for _, c := range []chat.Channel{chat.Telegram, chat.Discord} {
+	for _, c := range []chat.Channel{chat.Telegram, chat.Discord, chat.Slack} {
 		if !c.Valid() {
 			t.Fatalf("%q should be valid", c)
 		}
 	}
-	for _, c := range []chat.Channel{"", "slack", "TELEGRAM", "../etc"} {
+	for _, c := range []chat.Channel{"", "matrix", "TELEGRAM", "../etc"} {
 		if c.Valid() {
 			t.Fatalf("%q should not be valid", c)
 		}

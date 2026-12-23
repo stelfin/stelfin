@@ -166,6 +166,18 @@ type PostRequest struct {
 	Metadata []byte
 
 	Postings []Posting
+
+	// Counterparty, when set, is written beside the transaction in the same
+	// database transaction. It is description and not part of the content: a
+	// replay returns the original and writes nothing.
+	Counterparty *Counterparty
+}
+
+// Counterparty is the outside end of a movement.
+type Counterparty struct {
+	Address string
+	// MemoType and Memo are the transaction's memo, empty when it had none.
+	MemoType, Memo string
 }
 
 // Store is a handle on the ledger's database.
@@ -236,6 +248,16 @@ func (s *Store) Post(ctx context.Context, req PostRequest) (TxID, error) {
 		if err != nil {
 			return 0, fmt.Errorf("ledger: insert posting %d of %d: %w",
 				i+1, len(req.Postings), classify(err))
+		}
+	}
+
+	if c := req.Counterparty; c != nil {
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO ledger_counterparties (transaction_id, address, memo_type, memo)
+			VALUES ($1, $2, $3, $4)`,
+			id, c.Address, c.MemoType, c.Memo,
+		); err != nil {
+			return 0, fmt.Errorf("ledger: insert counterparty: %w", classify(err))
 		}
 	}
 

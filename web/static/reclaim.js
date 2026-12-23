@@ -77,7 +77,9 @@
     return res.json();
   }
 
-  function explain(err) {
+  // explain names what went wrong. write is true for the hand-back itself, whose
+  // outcome the page cannot know when stelfin does not answer. See outcome.js.
+  function explain(err, write) {
     switch (err.status) {
       case 401:
         return ["This link has expired.", "Run /reclaim again in your chat."];
@@ -94,7 +96,10 @@
           "Sign the envelope shown here, not a copy from an earlier message.",
         ];
       default:
-        return ["Something went wrong.", "Nothing was changed — please try again in a moment."];
+        return StelfinOutcome.fallback(err, {
+          write,
+          ask: "Ask stelfin in your chat whether the account is still there before trying again.",
+        });
     }
   }
 
@@ -151,7 +156,7 @@
       StelfinChain.point($("explorer"), passphrase, res.hash);
       return true;
     } catch (err) {
-      const [title, detail] = explain(err);
+      const [title, detail] = explain(err, true);
       fail(title, detail);
       return false;
     }

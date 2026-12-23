@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/stellar/go-stellar-sdk/keypair"
+
+	"github.com/stelfin/stelfin/chat"
 )
 
 var proposalSeq int
@@ -408,5 +410,64 @@ func TestProposalReadsAreScopedToTheirOrg(t *testing.T) {
 	must(t, err, "signatures")
 	if len(sigs) != 1 {
 		t.Fatalf("%d signature(s)", len(sigs))
+	}
+}
+
+// TestProposalHistoryNamesWhoDidIt: the trail is read by people, so each event
+// says who, by the name the workspace knows them by, and never by a name from
+// somewhere else.
+func TestProposalHistoryNamesWhoDidIt(t *testing.T) {
+	s := New(testPool)
+	ctx := context.Background()
+	tn := newTenant(t, s, "pr-names")
+	other := newTenant(t, s, "pr-names-other")
+	tr := linkTreasury(t, s, tn, 2)
+
+	bea, err := s.EnsureMember(ctx, tn.org.ID, chat.Telegram, "u-pr-names-bea", "bea")
+	must(t, err, "ensure bea")
+	var beaIdentity IdentityID
+	must(t, testPool.QueryRow(ctx,
+		`SELECT id FROM user_identities WHERE org_id = $1 AND member_id = $2`,
+		int64(tn.org.ID), int64(bea.ID)).Scan(&beaIdentity), "bea's identity")
+
+	p := newProposal(t, s, tn, tr, time.Hour)
+	must(t, s.AddSignature(ctx, tn.org.ID, p.ID, ProposalSignature{
+		Signer: keypair.MustRandom().Address(), Signature: signature(1), Weight: 1, AddedBy: beaIdentity,
+	}), "bea signs")
+	// An identity from another workspace is not a name this one may show,
+	// however the row came to point at it.
+	must(t, s.AddSignature(ctx, tn.org.ID, p.ID, ProposalSignature{
+		Signer: keypair.MustRandom().Address(), Signature: signature(2), Weight: 1, AddedBy: identityOf(t, other),
+	}), "a foreign identity signs")
+
+	history, err := s.ProposalHistory(ctx, tn.org.ID, p.ID)
+	must(t, err, "history")
+	if len(history) != 3 {
+		t.Fatalf("history = %+v, want created and two signatures", history)
+	}
+	if history[0].Kind != EventCreated || history[0].ActorName != tn.member.DisplayName || history[0].Actor != 0 {
+		t.Errorf("created = %+v, want it named for the proposer %q", history[0], tn.member.DisplayName)
+	}
+	if history[1].Kind != EventSigned || history[1].ActorName != "bea" || history[1].Actor != beaIdentity {
+		t.Errorf("signed = %+v, want bea", history[1])
+	}
+	if history[2].ActorName != "" {
+		t.Errorf("a foreign identity was named %q", history[2].ActorName)
+	}
+
+	// What the deployment did itself names nobody.
+	stale := newProposal(t, s, tn, linkTreasury(t, s, tn, 1), 250*time.Millisecond)
+	time.Sleep(400 * time.Millisecond)
+	_, err = s.ExpireProposals(ctx)
+	must(t, err, "expire")
+	history, err = s.ProposalHistory(ctx, tn.org.ID, stale.ID)
+	must(t, err, "history")
+	if len(history) != 2 || history[1].Kind != EventExpired || history[1].ActorName != "" || history[1].Actor != 0 {
+		t.Fatalf("expired history = %+v", history)
+	}
+
+	// And a number from another workspace reads as one with no history.
+	if got, err := s.ProposalHistory(ctx, other.org.ID, p.ID); err != nil || len(got) != 0 {
+		t.Errorf("history across orgs: %+v, %v", got, err)
 	}
 }

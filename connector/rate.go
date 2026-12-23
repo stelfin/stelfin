@@ -7,17 +7,18 @@ import (
 
 // A rate limit that is a backstop, not the control.
 //
-// The real limits live on chain, where the DAO set them and can see them. This
-// is what stops a connector being called in a loop between those checks: an
+// The control is the grant: what a connector may do, and how often, is in the
+// statement the treasury's signers signed. Counting calls against that rate is
+// what stops a connector being called in a loop inside what it was granted: an
 // endpoint that answers in a millisecond and a bug that retries is enough to
 // exhaust a third party's quota, or a DAO's, before anybody notices.
 //
-// In-process on purpose, and that is a real limitation worth stating: two
-// instances of stelfin each allow the full rate, so the effective limit is per
-// instance rather than per deployment. Making it shared means a round trip to
-// Postgres on the hot path of every connector call, and the honest trade at
-// this size is to say so here rather than to imply a guarantee that does not
-// hold.
+// rateLimiter is the guard's fallback, used when nobody gave it another
+// Limiter. It counts in this process, so on its own two instances of stelfin
+// would each allow the full rate. A deployment with more than one passes a
+// shared Limiter through Guard.WithLimiter; the api package always does, with
+// sharedLimits in api/connectors.go, which counts in Postgres and pays a round
+// trip on every connector call for it.
 
 // rateWindow is the period a limit is counted over.
 const rateWindow = time.Hour

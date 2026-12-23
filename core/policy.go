@@ -162,7 +162,7 @@ func tierChange(rules store.ApprovalRules, words []string) (store.ApprovalRules,
 	}
 	above, err := money.Parse(words[0])
 	if err != nil || above < 0 {
-		return rules, "", fmt.Errorf("I couldn't read %q as an amount.", words[0])
+		return rules, "", errors.New(amountRefusal(words[0], "an amount"))
 	}
 	kept := rules.Tiers[:0]
 	for _, t := range rules.Tiers {
