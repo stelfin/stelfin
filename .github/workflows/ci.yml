@@ -43,12 +43,20 @@ jobs:
           node-version: '22'
 
       # The test harness downloads and extracts a Postgres binary on first use.
-      # Without this cache every run pays for that again.
+      # Without this cache every run pays for that again. The driver's version
+      # is in the key because it decides which Postgres is downloaded. There is
+      # no restore-keys, which would bring back another version's binaries.
+      - name: Read the embedded Postgres driver version
+        id: embedded-postgres
+        run: |
+          version=$(go mod edit -json | jq -er '.Require[] | select(.Path == "github.com/fergusstrange/embedded-postgres").Version')
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
       - name: Cache embedded Postgres
         uses: actions/cache@v6
         with:
           path: ~/.embedded-postgres-go/extracted
-          key: embedded-postgres-${{ runner.os }}
+          key: embedded-postgres-${{ runner.os }}-${{ steps.embedded-postgres.outputs.version }}
 
       # Seven packages start their own Postgres and `go test ./...` runs
       # packages in parallel, but they all extract into the same BinariesPath
