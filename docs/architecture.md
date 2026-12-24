@@ -340,6 +340,18 @@ weight a payment takes. The signed envelope is kept with the grant
 (`connector_grants.signed_xdr`), so the authorisation can be re-verified by
 anyone holding the row, without this deployment.
 
+`stelfinctl verify-grant` performs that offline check (`identity.VerifyStoredStatement`)
+without a database connection, without the web-auth seed, and without SEP-10's
+live time-bound check: pass `--statement <file>`, `--xdr <file>`, `--network`,
+and `--server-account`, plus either an explicit `--signer G...:weight` /
+`--threshold` snapshot or Horizon lookup (`--horizon-url`) for the `treasury`
+named in the statement (noting that live Horizon signers reflect today's
+account state and can differ if signers rotated after the grant was signed).
+Because `approval_policies` (`ledger/migrations/00017_approval_policy.sql`)
+commit to policy text in the exact same `BuildStatement` challenge envelope,
+`identity.VerifyStoredStatement` and `stelfinctl verify-grant` re-verify stored
+policy rows unchanged as well.
+
 The reasoning: the guard that enforces a grant is this deployment's code
 wherever the grant is stored, so on-chain storage adds a public record and not a
 control; a connector can only read and draft, so a bad grant costs noise and not

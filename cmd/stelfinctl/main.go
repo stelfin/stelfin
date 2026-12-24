@@ -45,6 +45,12 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "config" {
 		os.Exit(configCommand(os.Args[2:], os.Stdout, os.Stderr))
 	}
+	if len(os.Args) > 1 && os.Args[1] == "verify-grant" {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		code := verifyGrantCommand(ctx, os.Args[2:], os.Stdout, os.Stderr)
+		cancel()
+		os.Exit(code)
+	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -70,7 +76,7 @@ func main() {
 	}
 }
 
-var errUsage = errors.New("usage: stelfinctl orgs | suspend <org id> | resume <org id> | ingestion | config check")
+var errUsage = errors.New("usage: stelfinctl orgs | suspend <org id> | resume <org id> | ingestion | config check | verify-grant --statement <file> --xdr <file> --network <testnet|public> --server-account <G...> [--signer <G...:weight> ... --threshold <n> | --horizon-url <url>]")
 
 // configCommand runs `stelfinctl config check`: it loads the configuration the
 // server would, prints the redacted form as sorted key=value lines and returns
