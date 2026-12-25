@@ -8,8 +8,12 @@
     "contract, and contracts/registry_integration_test.go cannot pass unless the",
     "upload named here really happened.",
     "",
-    "One upload per network. A contract instance per DAO lives in Postgres, not",
-    "here: this file is about the code, not about who is running it."
+    "One upload per network. A treasury's own contract instance lives in Postgres, not",
+    "here: this file is about the code, not about who is running it. The policy",
+    "contracts are the exception: each is deployed once and serves every treasury,",
+    "so its address is here as `instance`.",
+    "",
+    "`workspace` is where the package is built from, when it is not contracts/ itself."
   ],
   "contracts": {
     "dao_treasury": {
@@ -29,6 +33,53 @@
           "wasm_hash": "6cad0c30c52b95babaa4f84aa40df1418459b901acbaed57cbb3937d415bf3cf",
           "upload_tx": "5d0ceaff2c884b2568c7806243d16e2b407ab2517c921e9d5bbebda587d6cf58",
           "uploaded_at": "2026-12-23"
+        }
+      }
+    },
+    "treasury_account": {
+      "package": "treasury-account",
+      "workspace": "accounts",
+      "networks": {
+        "testnet": {
+          "wasm_hash": "c2c4909af2ac404a0478a45929b41e82f8e1bd85144964c9929f450b53f9400b",
+          "upload_tx": "b0615bf4116d876308b2d1d2479bd217bb67bd180abdb32006b57763beec8631",
+          "uploaded_at": "2026-12-25"
+        }
+      }
+    },
+    "threshold_policy": {
+      "package": "threshold-policy",
+      "workspace": "accounts",
+      "networks": {
+        "testnet": {
+          "wasm_hash": "6d01a78b9a483baca06032151c5f586505f3a375d69631deee90f8d823487a7a",
+          "upload_tx": "e57c6c03d0e4d090d6cf47846fb6600ea6de4aa2a9fdeb55f9ec2c1965014c30",
+          "uploaded_at": "2026-12-25",
+          "instance": "CAYOUQNX5CTYZA32SF26EMH5SBPE4YMQ4WQMQTZAKSQS6Y5OBJAXRTIM"
+        }
+      }
+    },
+    "spending_policy": {
+      "package": "spending-policy",
+      "workspace": "accounts",
+      "networks": {
+        "testnet": {
+          "wasm_hash": "0d41238f009df884db5f0f591d7360f92f0aa94e598cbde518a063a03d9b99ce",
+          "upload_tx": "def280e82168f1aebf37cbfef24ec419f258ee1286d67bd3fb335c62484ca752",
+          "uploaded_at": "2026-12-25",
+          "instance": "CA5KDGHNBGWEKZ5YOSJEORZMPHHJRCSO3QZCENIU4OATF6LFUSFDJQ74"
+        }
+      }
+    },
+    "payee_policy": {
+      "package": "payee-policy",
+      "workspace": "accounts",
+      "networks": {
+        "testnet": {
+          "wasm_hash": "644a87ade45ddb6d07418b6856ecd57f956b50cef324f43aeae0129c66d4757b",
+          "upload_tx": "531cb40ec3ba42899494f23fe0babd833e2d641cbaed3db72be634b22df254ca",
+          "uploaded_at": "2026-12-25",
+          "instance": "CDHON2V7V53KHIIRMGOUJ3RA5W7QHICUNALT33VF6GNCQCPA26L2V4ZF"
         }
       }
     }

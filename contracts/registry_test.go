@@ -5,12 +5,16 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"testing"
 )
 
-func TestManifestNamesBothContracts(t *testing.T) {
+func TestManifestNamesEveryContract(t *testing.T) {
 	got := Names()
-	if len(got) != 2 || got[0] != ConnectorRegistry || got[1] != DAOTreasury {
+	want := []string{
+		ConnectorRegistry, DAOTreasury, PayeePolicy, SpendingPolicy, ThresholdPolicy, TreasuryAccount,
+	}
+	if !slices.Equal(got, want) {
 		t.Fatalf("Names() = %v", got)
 	}
 }
@@ -75,10 +79,21 @@ func TestTheCommittedHashesAreThisSourcesHashes(t *testing.T) {
 		t.Fatalf("resolve directory: %v", err)
 	}
 
-	build := exec.Command("stellar", "contract", "build")
-	build.Dir = root
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build contracts: %v\n%s", err, out)
+	built := map[string]bool{}
+	for _, name := range Names() {
+		workspace, err := WorkspaceOf(name)
+		if err != nil {
+			t.Fatalf("workspace for %s: %v", name, err)
+		}
+		if built[workspace] {
+			continue
+		}
+		built[workspace] = true
+		build := exec.Command("stellar", "contract", "build")
+		build.Dir = filepath.Join(root, workspace)
+		if out, err := build.CombinedOutput(); err != nil {
+			t.Fatalf("build contracts in %s: %v\n%s", build.Dir, err, out)
+		}
 	}
 
 	for _, name := range Names() {
@@ -87,7 +102,11 @@ func TestTheCommittedHashesAreThisSourcesHashes(t *testing.T) {
 			t.Fatalf("package for %s: %v", name, err)
 		}
 		// Cargo turns a hyphen into an underscore in the artefact name.
-		artefact := filepath.Join(root, "target", "wasm32v1-none", "release",
+		workspace, err := WorkspaceOf(name)
+		if err != nil {
+			t.Fatalf("workspace for %s: %v", name, err)
+		}
+		artefact := filepath.Join(root, workspace, "target", "wasm32v1-none", "release",
 			underscored(pkg)+".wasm")
 		if _, err := os.Stat(artefact); err != nil {
 			t.Fatalf("%s: %v", name, err)

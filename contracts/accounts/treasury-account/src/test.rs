@@ -9,6 +9,7 @@
 
 extern crate std;
 
+use payee_policy::{PayeePolicy, PayeePolicyClient};
 use soroban_sdk::{
     auth::{Context, CustomAccountInterface},
     contract, contractimpl,
@@ -21,18 +22,26 @@ use soroban_sdk::{
         Limits, ScVal, SorobanAddressCredentials, SorobanAuthorizationEntry,
         SorobanAuthorizedFunction, SorobanAuthorizedInvocation, SorobanCredentials, VecM, WriteXdr,
     },
-    Address, Bytes, BytesN, Env, IntoVal, TryFromVal, Val, Vec,
+    Address, Bytes, BytesN, Env, IntoVal, String, TryFromVal, Val, Vec,
 };
-use stellar_accounts::smart_account::{AuthDigestPreimage, AuthPayload, Signer, SmartAccountError};
+use spending_policy::{SpendingPolicy, SpendingPolicyClient};
+use stellar_accounts::{
+    policies::spending_limit::{SpendingEntry, SpendingLimitData},
+    smart_account::{
+        AuthDigestPreimage, AuthPayload, ContextRule, ContextRuleType, Signer, SmartAccountError,
+    },
+};
 use threshold_policy::{ThresholdPolicy, ThresholdPolicyClient};
 
-use crate::{TreasuryAccount, TreasuryAccountClient};
+use crate::{PayRule, Policies, TreasuryAccount, TreasuryAccountClient};
 
-const ACCOUNT_NONCE: i64 = 1;
-const WALLET_NONCE: i64 = 2;
-const EXPIRES: u32 = 100;
-/// The one rule the constructor writes.
+const NOW: u32 = 100_000;
+const EXPIRES: u32 = NOW + 100;
+/// The rule the constructor writes for every call.
 const MEMBERS_RULE: u32 = 0;
+/// The first rule it writes for an asset.
+const PAY_RULE: u32 = 1;
+const DAY: u32 = 17_280;
 
 #[contract]
 struct Wallet;
@@ -52,12 +61,23 @@ impl CustomAccountInterface for Wallet {
     }
 }
 
+/// A network past its first day, as every real one is. Before that,
+/// `spending_limit` forgets a payment within the ledger it was made in.
+fn network() -> Env {
+    let env = Env::default();
+    env.ledger().set_sequence_number(NOW);
+    env
+}
+
 struct Treasury {
     env: Env,
     account: Address,
     members: std::vec::Vec<Address>,
     policy: Address,
+    policies: Policies,
     token: Address,
+    /// Nothing may be authorised twice under one nonce.
+    nonce: std::cell::Cell<i64>,
 }
 
 fn to_scval<T: IntoVal<Env, Val>>(e: &Env, value: T) -> ScVal {
@@ -76,10 +96,10 @@ fn call(contract: &Address, name: &str, args: std::vec::Vec<ScVal>) -> SorobanAu
 }
 
 /// What the account's entry commits to, as the network computes it.
-fn signature_payload(e: &Env, invocation: &SorobanAuthorizedInvocation) -> BytesN<32> {
+fn signature_payload(e: &Env, nonce: i64, invocation: &SorobanAuthorizedInvocation) -> BytesN<32> {
     let preimage = HashIdPreimage::SorobanAuthorization(HashIdPreimageSorobanAuthorization {
         network_id: XdrHash(e.ledger().get().network_id),
-        nonce: ACCOUNT_NONCE,
+        nonce,
         signature_expiration_ledger: EXPIRES,
         invocation: invocation.clone(),
     });
@@ -108,22 +128,57 @@ impl Treasury {
     /// A treasury of `members` new wallets held to `threshold` of them, on its
     /// own threshold policy, holding 1,000 of a test token.
     fn new(members: usize, threshold: u32) -> Self {
-        let env = Env::default();
+        let env = network();
         let policy = env.register(ThresholdPolicy, ());
         Self::on(env, policy, members, threshold)
     }
 
     /// The same, on a threshold policy that is already deployed.
     fn on(env: Env, policy: Address, members: usize, threshold: u32) -> Self {
+        Self::with(env, policy, members, threshold, |_, _| std::vec![])
+    }
+
+    /// Two of three for anything, and one of them alone for up to 500 a day to
+    /// `payees`.
+    fn guarded(env: Env, payees: Option<Vec<Address>>) -> Self {
+        let policy = env.register(ThresholdPolicy, ());
+        Self::with(env, policy, 3, 2, |_, token| {
+            std::vec![PayRule {
+                asset: token.clone(),
+                limit: 500,
+                payees,
+                period_ledgers: DAY,
+                threshold: 1,
+            }]
+        })
+    }
+
+    fn with(
+        env: Env,
+        policy: Address,
+        members: usize,
+        threshold: u32,
+        rules: impl FnOnce(&Env, &Address) -> std::vec::Vec<PayRule>,
+    ) -> Self {
         let members: std::vec::Vec<Address> =
             (0..members).map(|_| env.register(Wallet, ())).collect();
-        let account = env.register(
-            TreasuryAccount,
-            (Vec::from_slice(&env, &members), threshold, policy.clone()),
-        );
         let token = env
             .register_stellar_asset_contract_v2(Address::generate(&env))
             .address();
+        let policies = Policies {
+            payees: env.register(PayeePolicy, ()),
+            spending: env.register(SpendingPolicy, ()),
+            threshold: policy.clone(),
+        };
+        let account = env.register(
+            TreasuryAccount,
+            (
+                Vec::from_slice(&env, &members),
+                threshold,
+                policies.clone(),
+                Vec::from_slice(&env, &rules(&env, &token)),
+            ),
+        );
         // Minting needs the issuer's authorisation, and only this once.
         env.mock_all_auths();
         token::StellarAssetClient::new(&env, &token).mint(&account, &1_000);
@@ -133,7 +188,9 @@ impl Treasury {
             account,
             members,
             policy,
+            policies,
             token,
+            nonce: std::cell::Cell::new(0),
         }
     }
 
@@ -154,31 +211,44 @@ impl Treasury {
         listed: &[&Address],
         approving: &[&Address],
     ) {
+        self.authorise_under(MEMBERS_RULE, invocation, listed, approving)
+    }
+
+    /// The same, naming the rule to be checked against.
+    fn authorise_under(
+        &self,
+        rule: u32,
+        invocation: SorobanAuthorizedInvocation,
+        listed: &[&Address],
+        approving: &[&Address],
+    ) {
         let e = &self.env;
+        let nonce = self.nonce.get() + 1;
+        self.nonce.set(nonce);
         let mut signers = map![e];
         for member in listed {
             signers.set(Signer::Delegated((*member).clone()), Bytes::new(e));
         }
         let payload = AuthPayload {
             signers,
-            context_rule_ids: vec![e, MEMBERS_RULE],
+            context_rule_ids: vec![e, rule],
         };
         let preimage = AuthDigestPreimage {
             account: self.account.clone(),
-            signature_payload: signature_payload(e, &invocation),
-            context_rule_ids: vec![e, MEMBERS_RULE],
+            signature_payload: signature_payload(e, nonce, &invocation),
+            context_rule_ids: vec![e, rule],
         };
 
         let mut entries = std::vec![entry(
             &self.account,
-            ACCOUNT_NONCE,
+            nonce,
             to_scval(e, payload),
             invocation
         )];
         for wallet in approving {
             entries.push(entry(
                 wallet,
-                WALLET_NONCE,
+                nonce,
                 ScVal::Void,
                 call(
                     &self.account,
@@ -193,6 +263,17 @@ impl Treasury {
     /// Tries to move `amount` of the token out of the treasury to `to`, with
     /// the given members listed and approving.
     fn pay(&self, to: &Address, amount: i128, listed: &[&Address], approving: &[&Address]) -> bool {
+        self.pay_under(MEMBERS_RULE, to, amount, listed, approving)
+    }
+
+    fn pay_under(
+        &self,
+        rule: u32,
+        to: &Address,
+        amount: i128,
+        listed: &[&Address],
+        approving: &[&Address],
+    ) -> bool {
         let e = &self.env;
         let invocation = call(
             &self.token,
@@ -203,7 +284,7 @@ impl Treasury {
                 to_scval(e, amount)
             ],
         );
-        self.authorise(invocation, listed, approving);
+        self.authorise_under(rule, invocation, listed, approving);
         token::TokenClient::new(e, &self.token)
             .try_transfer(&self.account, to, &amount)
             .is_ok()
@@ -216,10 +297,7 @@ fn the_constructor_writes_one_default_rule_of_the_members() {
     let client = t.client();
     assert_eq!(client.get_context_rules_count(), 1);
     let rule = client.get_context_rule(&MEMBERS_RULE);
-    assert_eq!(
-        rule.context_type,
-        stellar_accounts::smart_account::ContextRuleType::Default
-    );
+    assert_eq!(rule.context_type, ContextRuleType::Default);
     assert_eq!(rule.valid_until, None);
     let expected: Vec<Signer> = Vec::from_iter(
         &t.env,
@@ -304,7 +382,7 @@ fn changing_the_rules_needs_the_threshold_too() {
 
 #[test]
 fn one_threshold_policy_serves_every_treasury() {
-    let env = Env::default();
+    let env = network();
     let policy = env.register(ThresholdPolicy, ());
     let strict = Treasury::on(env.clone(), policy.clone(), 2, 2);
     let lenient = Treasury::on(env.clone(), policy.clone(), 2, 1);
@@ -340,6 +418,232 @@ fn a_rule_holds_at_most_fifteen_members() {
     Treasury::new(16, 2);
 }
 
+#[test]
+fn the_constructor_writes_a_rule_for_each_asset() {
+    let env = network();
+    let payees = vec![&env, Address::generate(&env)];
+    let t = Treasury::guarded(env, Some(payees.clone()));
+    let client = t.client();
+    assert_eq!(client.get_context_rules_count(), 2);
+    let rule = client.get_context_rule(&PAY_RULE);
+    assert_eq!(
+        rule.context_type,
+        ContextRuleType::CallContract(t.token.clone())
+    );
+    assert_eq!(rule.valid_until, None);
+    assert_eq!(rule.signers.len(), 3);
+    assert_eq!(rule.policies.len(), 3);
+
+    let e = &t.env;
+    let thresholds = ThresholdPolicyClient::new(e, &t.policies.threshold);
+    assert_eq!(thresholds.get_threshold(&MEMBERS_RULE, &t.account), 2);
+    assert_eq!(thresholds.get_threshold(&PAY_RULE, &t.account), 1);
+    let limit = SpendingPolicyClient::new(e, &t.policies.spending)
+        .get_spending_limit_data(&PAY_RULE, &t.account);
+    assert_eq!((limit.spending_limit, limit.period_ledgers), (500, DAY));
+    assert_eq!(
+        PayeePolicyClient::new(e, &t.policies.payees).get_payees(&PAY_RULE, &t.account),
+        payees
+    );
+}
+
+#[test]
+fn a_listed_payee_is_paid_by_one_member() {
+    let env = network();
+    let payee = Address::generate(&env);
+    let t = Treasury::guarded(env.clone(), Some(vec![&env, payee.clone()]));
+    let one = &t.members[0];
+
+    assert!(t.pay_under(PAY_RULE, &payee, 300, &[one], &[one]));
+    assert_eq!(t.balance(&payee), 300);
+}
+
+#[test]
+fn one_member_cannot_pay_anybody_else() {
+    let env = network();
+    let payee = Address::generate(&env);
+    let stranger = Address::generate(&env);
+    let t = Treasury::guarded(env.clone(), Some(vec![&env, payee]));
+    let (a, b) = (&t.members[0], &t.members[1]);
+
+    assert!(!t.pay_under(PAY_RULE, &stranger, 1, &[a], &[a]));
+    // Naming the other rule does not help: that one asks for two.
+    assert!(!t.pay(&stranger, 1, &[a], &[a]));
+    // Two members under the narrow rule are still held to the list.
+    assert!(!t.pay_under(PAY_RULE, &stranger, 1, &[a, b], &[a, b]));
+    assert_eq!(t.balance(&stranger), 0);
+
+    assert!(t.pay(&stranger, 1, &[a, b], &[a, b]));
+    assert_eq!(t.balance(&stranger), 1);
+}
+
+#[test]
+fn one_member_is_held_to_the_limit_over_the_window() {
+    let env = network();
+    let payee = Address::generate(&env);
+    let t = Treasury::guarded(env.clone(), Some(vec![&env, payee.clone()]));
+    let (a, b) = (&t.members[0], &t.members[1]);
+
+    assert!(!t.pay_under(PAY_RULE, &payee, 501, &[a], &[a]));
+    assert!(t.pay_under(PAY_RULE, &payee, 300, &[a], &[a]));
+    // The limit is the treasury's and not each member's.
+    assert!(!t.pay_under(PAY_RULE, &payee, 201, &[b], &[b]));
+    assert!(t.pay_under(PAY_RULE, &payee, 200, &[b], &[b]));
+    assert!(!t.pay_under(PAY_RULE, &payee, 1, &[a], &[a]));
+    assert_eq!(t.balance(&payee), 500);
+
+    // Past it, two members can still pay.
+    assert!(t.pay(&payee, 100, &[a, b], &[a, b]));
+    assert_eq!(t.balance(&payee), 600);
+}
+
+#[test]
+fn nobody_who_is_not_a_member_can_pay() {
+    let env = network();
+    let payee = Address::generate(&env);
+    let t = Treasury::guarded(env.clone(), Some(vec![&env, payee.clone()]));
+    let server = env.register(Wallet, ());
+
+    // Whoever relays the transaction is in this position.
+    assert!(!t.pay_under(PAY_RULE, &payee, 1, &[&server], &[&server]));
+    assert!(!t.pay_under(PAY_RULE, &payee, 1, &[], &[]));
+    assert_eq!(t.balance(&payee), 0);
+}
+
+#[test]
+fn one_member_cannot_loosen_the_rules() {
+    let env = network();
+    let payee = Address::generate(&env);
+    let t = Treasury::guarded(env.clone(), Some(vec![&env, payee]));
+    let (a, b) = (&t.members[0], &t.members[1]);
+    let e = &t.env;
+    let stranger = Address::generate(e);
+    let list = PayeePolicyClient::new(e, &t.policies.payees);
+    let add = || {
+        call(
+            &t.policies.payees,
+            "add_payee",
+            std::vec![
+                to_scval(e, stranger.clone()),
+                to_scval(e, PAY_RULE),
+                to_scval(e, t.account.clone())
+            ],
+        )
+    };
+
+    for rule in [MEMBERS_RULE, PAY_RULE] {
+        t.authorise_under(rule, add(), &[a], &[a]);
+        assert!(list
+            .try_add_payee(&stranger, &PAY_RULE, &t.account)
+            .is_err());
+    }
+    assert_eq!(list.get_payees(&PAY_RULE, &t.account).len(), 1);
+
+    t.authorise(add(), &[a, b], &[a, b]);
+    list.add_payee(&stranger, &PAY_RULE, &t.account);
+    assert_eq!(list.get_payees(&PAY_RULE, &t.account).len(), 2);
+}
+
+#[test]
+fn no_list_is_anybody_and_an_empty_one_is_nobody() {
+    let env = network();
+    let anybody = Address::generate(&env);
+
+    let open = Treasury::guarded(env.clone(), None);
+    let one = &open.members[0];
+    assert!(open.pay_under(PAY_RULE, &anybody, 1, &[one], &[one]));
+
+    let shut = Treasury::guarded(env.clone(), Some(Vec::new(&env)));
+    let one = &shut.members[0];
+    assert!(!shut.pay_under(PAY_RULE, &anybody, 1, &[one], &[one]));
+}
+
+/// The values stelfin's Go code sends and reads, as this contract's own types
+/// encode them. `contracts/smartaccount/abi_test.go` checks Go against the file.
+///
+/// After a deliberate change: `UPDATE_GOLDEN=1 cargo test -p treasury-account`.
+#[test]
+fn the_encoding_is_the_one_stelfin_uses() {
+    let env = network();
+    let a = |text: &str| Address::from_str(&env, text);
+    let ada = a("GDKQYYPKNOHKK6W5JVT57WZDEWHQY5IQYLZHFNXS2326H7ROC5ZU5763");
+    let ben = a("GDKPHLEWQQIGMPZDRXDPMFU7YMG6QVFJK7L2XGKXW5X56HED3GBUOFMW");
+    let policies = Policies {
+        payees: a("CDHON2V7V53KHIIRMGOUJ3RA5W7QHICUNALT33VF6GNCQCPA26L2V4ZF"),
+        spending: a("CA5KDGHNBGWEKZ5YOSJEORZMPHHJRCSO3QZCENIU4OATF6LFUSFDJQ74"),
+        threshold: a("CAYOUQNX5CTYZA32SF26EMH5SBPE4YMQ4WQMQTZAKSQS6Y5OBJAXRTIM"),
+    };
+    let asset = a("CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC");
+    let open = PayRule {
+        asset: asset.clone(),
+        limit: 5_000_000_000,
+        payees: None,
+        period_ledgers: DAY,
+        threshold: 1,
+    };
+    let listed = PayRule {
+        payees: Some(vec![&env, ben.clone()]),
+        ..open.clone()
+    };
+    let rule = ContextRule {
+        id: PAY_RULE,
+        context_type: ContextRuleType::CallContract(asset),
+        name: String::from_str(&env, "pay"),
+        signers: vec![&env, Signer::Delegated(ada), Signer::Delegated(ben)],
+        signer_ids: vec![&env, 0, 1],
+        policies: vec![&env, policies.threshold.clone(), policies.spending.clone()],
+        policy_ids: vec![&env, 0, 1],
+        valid_until: None,
+    };
+    let everything = ContextRule {
+        id: MEMBERS_RULE,
+        context_type: ContextRuleType::Default,
+        valid_until: Some(NOW),
+        ..rule.clone()
+    };
+    let spent = SpendingLimitData {
+        spending_limit: 5_000_000_000,
+        period_ledgers: DAY,
+        spending_history: vec![
+            &env,
+            SpendingEntry {
+                amount: 10,
+                ledger_sequence: NOW - DAY,
+            },
+            SpendingEntry {
+                amount: 7,
+                ledger_sequence: NOW,
+            },
+        ],
+        cached_total_spent: 17,
+    };
+
+    let values = [
+        ("policies", to_scval(&env, policies)),
+        ("rule_open", to_scval(&env, open)),
+        ("rule_listed", to_scval(&env, listed)),
+        ("context_rule", to_scval(&env, rule)),
+        ("context_rule_default", to_scval(&env, everything)),
+        ("spending_limit_data", to_scval(&env, spent)),
+    ];
+    let mut ours = std::string::String::new();
+    for (name, value) in values {
+        ours.push_str(name);
+        ours.push('\t');
+        for byte in value.to_xdr(Limits::none()).unwrap() {
+            ours.push_str(&std::format!("{byte:02x}"));
+        }
+        ours.push('\n');
+    }
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/abi.tsv");
+    if std::env::var("UPDATE_GOLDEN").is_ok() {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, &ours).expect("write the golden file");
+    }
+    let golden = std::fs::read_to_string(&path).expect("read the golden file");
+    assert_eq!(ours, golden, "the encoding has changed: see this test");
+}
+
 /// What one treasury costs: the entries its constructor writes, at a few
 /// sizes, and what a two-of-two payment reads. Not run by default; for the
 /// pull request.
@@ -349,13 +653,22 @@ fn a_rule_holds_at_most_fifteen_members() {
 #[ignore]
 fn report() {
     for members in [2usize, 3, 5, 15] {
-        let env = Env::default();
-        let policy = env.register(ThresholdPolicy, ());
+        let env = network();
         let wallets: std::vec::Vec<Address> =
             (0..members).map(|_| env.register(Wallet, ())).collect();
+        let policies = Policies {
+            payees: env.register(PayeePolicy, ()),
+            spending: env.register(SpendingPolicy, ()),
+            threshold: env.register(ThresholdPolicy, ()),
+        };
         env.register(
             TreasuryAccount,
-            (Vec::from_slice(&env, &wallets), 2u32, policy),
+            (
+                Vec::from_slice(&env, &wallets),
+                2u32,
+                policies,
+                Vec::<PayRule>::new(&env),
+            ),
         );
         let r = env.cost_estimate().resources();
         std::println!(

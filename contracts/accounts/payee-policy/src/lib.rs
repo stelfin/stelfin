@@ -6,7 +6,7 @@
 //!
 //! It is the on-chain half of the payee list in stelfin's approval policy
 //! (`Payees`, with `Outside` set to refuse, in `ledger/store/policy.go`). It is
-//! not deployed and has not been audited.
+//! on testnet and has not been audited.
 //!
 //! # What it allows
 //!
