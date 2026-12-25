@@ -275,6 +275,20 @@ func (s *Store) ProposalNotes(
 func (s *Store) AddContractTreasury(
 	ctx context.Context, org ledger.OrgID, address, label string, by IdentityID,
 ) (Treasury, error) {
+	return s.addHeldTreasury(ctx, org, TreasuryContract, address, label, by)
+}
+
+// AddGuardedTreasury records a treasury held by a smart account, in the same
+// way and for the same reasons.
+func (s *Store) AddGuardedTreasury(
+	ctx context.Context, org ledger.OrgID, address, label string, by IdentityID,
+) (Treasury, error) {
+	return s.addHeldTreasury(ctx, org, TreasuryGuarded, address, label, by)
+}
+
+func (s *Store) addHeldTreasury(
+	ctx context.Context, org ledger.OrgID, kind, address, label string, by IdentityID,
+) (Treasury, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return Treasury{}, fmt.Errorf("store: begin: %w", err)
@@ -282,7 +296,7 @@ func (s *Store) AddContractTreasury(
 	defer func() { _ = tx.Rollback(ctx) }()
 
 	treasury, err := linkTreasuryTx(ctx, tx, LinkTreasuryParams{
-		Org: org, Kind: TreasuryContract, Address: address, Label: label,
+		Org: org, Kind: kind, Address: address, Label: label,
 		Contract: address, VerifiedBy: by,
 	})
 	if err != nil {
@@ -306,7 +320,7 @@ func (s *Store) AddContractTreasury(
 // nothing about whose each one is.
 func (s *Store) ContractTreasuryAddresses(ctx context.Context) ([]string, error) {
 	rows, err := s.pool.Query(ctx,
-		`SELECT address FROM org_treasuries WHERE kind = $1 ORDER BY id`, TreasuryContract)
+		`SELECT address FROM org_treasuries WHERE kind <> $1 ORDER BY id`, TreasuryClassic)
 	if err != nil {
 		return nil, fmt.Errorf("store: contract treasuries: %w", err)
 	}

@@ -43,6 +43,13 @@ type chain struct {
 	// refuses is the contract error code each function fails with, by name.
 	refuses map[string]uint32
 
+	// answer, where it is set, is asked before returns.
+	answer func(name string, args []xdr.ScVal) (xdr.ScVal, bool)
+	// asks is what a call that carries no authorisation is said to need, and
+	// refusesSigned is refuses for one that carries it.
+	asks          []string
+	refusesSigned map[string]uint32
+
 	// simulated is every call asked about, as "function(arg,arg)".
 	simulated []string
 	// contracts is which contract each of those was made to.
@@ -74,14 +81,15 @@ func (c *chain) SimulateTransaction(
 	if err := xdr.SafeUnmarshalBase64(req.Transaction, &envelope); err != nil {
 		return protocol.SimulateTransactionResponse{}, err
 	}
-	fn := envelope.V1.Tx.Operations[0].Body.InvokeHostFunctionOp.HostFunction
+	op := envelope.V1.Tx.Operations[0].Body.InvokeHostFunctionOp
+	fn := op.HostFunction
 
 	data, _ := xdr.MarshalBase64(xdr.SorobanTransactionData{ResourceFee: 1_000})
 	respond := func(v xdr.ScVal) (protocol.SimulateTransactionResponse, error) {
 		encoded, err := xdr.MarshalBase64(v)
 		return protocol.SimulateTransactionResponse{
-			TransactionDataXDR: data, MinResourceFee: 1_000,
-			Results: []protocol.SimulateHostFunctionResult{{ReturnValueXDR: &encoded}},
+			TransactionDataXDR: data, MinResourceFee: 1_000, LatestLedger: 100_000,
+			Results: []protocol.SimulateHostFunctionResult{{ReturnValueXDR: &encoded, AuthXDR: &c.asks}},
 		}, err
 	}
 
@@ -102,10 +110,22 @@ func (c *chain) SimulateTransaction(
 	c.simulated = append(c.simulated, name)
 	c.contracts = append(c.contracts, contract)
 
-	if code, refused := c.refuses[name]; refused {
+	code, refused := c.refuses[name]
+	if !refused && len(op.Auth) > 0 {
+		code, refused = c.refusesSigned[name]
+	}
+	if refused {
 		return protocol.SimulateTransactionResponse{
 			Error: fmt.Sprintf("HostError: Error(Contract, #%d)\n\nEvent log (newest first): …", code),
 		}, nil
+	}
+	if c.answer != nil {
+		if v, ok := c.answer(name, call.Args); ok {
+			return respond(v)
+		}
+		if name == "get_context_rule" {
+			return protocol.SimulateTransactionResponse{Error: "HostError: Error(Contract, #3000)"}, nil
+		}
 	}
 	if v, ok := c.returns[name]; ok {
 		return respond(v)

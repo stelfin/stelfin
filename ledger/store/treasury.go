@@ -23,6 +23,10 @@ const (
 	// to say which one a DAO is running, so the two are different values rather
 	// than a nullable contract column.
 	TreasuryContract = "contract"
+	// TreasuryGuarded is a C-address held by a smart account. Its members sign
+	// for each payment, and the account's own rules, checked by the network,
+	// decide how many of them it takes. Nothing is voted on.
+	TreasuryGuarded = "guarded"
 )
 
 // ErrNoTreasury reports a treasury this org has not linked.

@@ -55,6 +55,13 @@ func contractTreasuriesFor(
 		}
 		relayAddress = kp.Address()
 	}
+	guarded, err := guardedTreasuriesFor(networkName(cfg))
+	if errors.Is(err, contracts.ErrNotDeployed) {
+		log.Warn("the smart-account contracts have not been uploaded to this network; "+
+			"guarded treasuries are not offered", "network", networkName(cfg))
+	} else if err != nil {
+		return nil, err
+	}
 	log.Info("treasuries held by a contract are available",
 		"wasm_hash", deployment.WasmHash, "relay", relayAddress,
 		"relay_is_operator", relayAddress == operatorAddress)
@@ -63,5 +70,33 @@ func contractTreasuriesFor(
 		WasmHash:     deployment.WasmHash,
 		RelayAddress: relayAddress,
 		SignRelay:    signTransaction(relay, cfg.NetworkPassphrase),
+		Guarded:      guarded,
 	}, nil
+}
+
+// guardedTreasuriesFor reads what a treasury held by a smart account needs from
+// the manifest: the account's code, and the policy contracts it shares with
+// every other one.
+func guardedTreasuriesFor(network string) (*api.GuardedConfig, error) {
+	account, err := contracts.Lookup(contracts.TreasuryAccount, network)
+	if err != nil {
+		return nil, err
+	}
+	out := &api.GuardedConfig{WasmHash: account.WasmHash}
+	for name, at := range map[string]*string{
+		contracts.PayeePolicy:     &out.Policies.Payees,
+		contracts.SpendingPolicy:  &out.Policies.Spending,
+		contracts.ThresholdPolicy: &out.Policies.Threshold,
+	} {
+		deployment, err := contracts.Lookup(name, network)
+		if err != nil {
+			return nil, err
+		}
+		if deployment.Instance == "" {
+			return nil, fmt.Errorf("%w: %s has no shared instance on %s", contracts.ErrNotDeployed, name, network)
+		}
+		*at = deployment.Instance
+		out.PolicyCode = append(out.PolicyCode, deployment.WasmHash)
+	}
+	return out, nil
 }

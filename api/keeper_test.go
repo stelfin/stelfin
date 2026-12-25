@@ -114,7 +114,7 @@ func newKeeperFixture(t *testing.T, name string) *keeperFixture {
 
 	// Other suites in this package leave treasuries behind in the same
 	// database. This one is about counting them, so it starts from none.
-	if _, err := testPool.Exec(ctx, `DELETE FROM org_treasuries WHERE kind = 'contract'`); err != nil {
+	if _, err := testPool.Exec(ctx, `DELETE FROM org_treasuries WHERE kind <> 'classic'`); err != nil {
 		t.Fatalf("clear contract treasuries: %v", err)
 	}
 
@@ -163,6 +163,33 @@ func TestNothingIsExtendedThatHasPlentyLeft(t *testing.T) {
 	}
 	if len(f.net.extensions) != 0 || f.net.spent != 0 {
 		t.Errorf("extended %v for %d stroops, with nothing running low", f.net.extensions, f.net.spent)
+	}
+}
+
+// A guarded treasury stops working if the contracts its rules point at are
+// archived, so those are kept alive too, and only where there are some.
+func TestWhatGuardedTreasuriesShareIsKeptAlive(t *testing.T) {
+	f := newKeeperFixture(t, "keeper guarded")
+	f.net.left[f.codeKey], f.net.left[f.instance] = keepFloor, keepFloor
+	f.svc.cfg.Treasuries.Guarded = &GuardedConfig{
+		WasmHash: treasuryCode, Policies: guardPolicies, PolicyCode: []string{treasuryCode},
+	}
+	for _, address := range []string{guardPolicies.Payees, guardPolicies.Threshold} {
+		key, err := settlement.ContractInstanceKey(address)
+		if err != nil {
+			t.Fatal(err)
+		}
+		encoded, _ := xdr.MarshalBase64(key)
+		f.net.left[encoded] = keepFloor - 1
+	}
+	report, err := f.svc.KeepContractsAlive(context.Background())
+	if err != nil || len(report) != 3 {
+		t.Fatalf("report %+v, %v", report, err)
+	}
+	if report[0].What != "the payee policy" || report[0].Now != keepTarget ||
+		report[1].What != "the spending policy" || report[1].Problem == "" ||
+		report[2].What != "the threshold policy" || report[2].Now != keepTarget {
+		t.Errorf("report %+v", report)
 	}
 }
 
