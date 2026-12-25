@@ -12,7 +12,7 @@
 // --remote-debugging-port, over the WebSocket that ships with Node 22.
 //
 //   node walk.mjs <hold-file> <devtools-port>
-import { readFileSync, existsSync } from "node:fs";
+import { readFileSync, writeFileSync, existsSync } from "node:fs";
 
 const [holdFile, port = "9333"] = process.argv.slice(2);
 const PASSPHRASE = "Test SDF Network ; September 2015";
@@ -125,7 +125,14 @@ async function open(name, url, wallet) {
     throw new Error(`${name}: timed out waiting for ${what}. The page shows:\n` +
       (await run("return document.body.innerText")));
   };
-  return { run, text, until };
+  // A picture of the page, for somebody writing about it. Off unless
+  // WALK_SHOTS names a folder that is there.
+  const shot = async (file) => {
+    if (!process.env.WALK_SHOTS) return;
+    const r = await send("Page.captureScreenshot", { format: "png", captureBeyondViewport: false });
+    writeFileSync(`${process.env.WALK_SHOTS}/${file}.png`, Buffer.from(r.result.data, "base64"));
+  };
+  return { run, text, until, shot };
 }
 
 const shown = (id) => `(document.getElementById("${id}") && !document.getElementById("${id}").hidden)`;
@@ -416,6 +423,28 @@ await propose.until(`${shown("done")} || ${refused}`, "the proposal to land");
 check("call page opened a proposal signed outside it",
   (await propose.text("doneHeading")) === "Proposal 2 is open", await outcome(propose, "done"));
 check("it says how the others vote on it", (await propose.text("doneLede")).includes("/approve 2"));
+
+// ---- A payment out of a guarded treasury, on one ordinary signature.
+//
+// Two parties authorise it: the treasury, for the transfer, and the member, for
+// the treasury's check of it. The page has to find exactly that in the envelope
+// the server built, and the wallet has to need nothing beyond signing it.
+
+const till = await held("guarded treasury");
+const pay = await open("call (guarded pay)", await held("call pay (hal)"), { seed: await held("hal seed") });
+await pay.until(`${shown("call")} || ${refused}`, "the call");
+check("call page read a payment from a guarded treasury out of the envelope",
+  (await pay.text("heading")) === "Pay from the treasury",
+  (await pay.run(`return ${refused}`)) ? (await pay.text("alert")).replace(/\s+/g, " ") : await pay.text("heading"));
+check("it shows what would be paid, and from which treasury",
+  /Pay\s+12\.00 XLM/.test(await pay.text("reading")) && (await pay.text("treasury")).includes(till),
+  (await pay.text("reading")).replace(/\s+/g, " ").slice(0, 160));
+await pay.until(`${shown("walletOffer")} || ${shown("noWallet")}`, "the page to look for a wallet");
+await pay.shot("guarded-pay");
+await pay.run(`document.getElementById("walletSign").click()`);
+await pay.until(`${shown("done")} || ${refused}`, "the payment to land");
+check("the network took it on that one signature", (await pay.text("doneHeading")) === "Paid", await outcome(pay, "done"));
+await pay.shot("guarded-paid");
 
 // Dave's last two pages depend on the wallet his browser made on the first.
 if (!enrolled) {

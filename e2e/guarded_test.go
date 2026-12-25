@@ -413,7 +413,7 @@ type step struct {
 // the ledger's account of it.
 func (r *record) add(what, outcome, hash, code string) {
 	r.t.Helper()
-	var tx, err = r.horizon.TransactionDetail(hash)
+	tx, err := r.horizon.TransactionDetail(hash)
 	for attempt := 0; err != nil && attempt < 10; attempt++ {
 		time.Sleep(2 * time.Second)
 		tx, err = r.horizon.TransactionDetail(hash)
@@ -455,4 +455,27 @@ func (r *record) write() {
 		r.t.Fatal(err)
 	}
 	r.t.Logf("written to %s", path)
+}
+
+// holdAGuardedTreasury leaves a guarded treasury with money in it, and a payment
+// its rules allow waiting for a browser to sign it. The payer is somebody with
+// nothing else waiting, for the reason holdAContractTreasury gives.
+func holdAGuardedTreasury(
+	t *testing.T, chat *group, base string, w world, note func(format string, args ...any),
+) {
+	t.Helper()
+	hal := funded(t, w.horizon, "hal")
+	chat.ask(halID, "hal", "/whoami")
+	linkWallet(t, chat, base, halID, "hal", hal)
+	grant(t, chat, halID, "hal", "approver")
+
+	reply := chat.ask(adaID, "ada", "/create-treasury till alone:20 together:2 asset:XLM recipients:"+w.recipient)
+	mustContain(t, reply, "till is created, at")
+	treasury := regexp.MustCompile(`\bC[A-Z2-7]{55}\b`).FindString(reply)
+	memberCall(t, base, linkToken(t, chat.ask(halID, "hal", "/deposit 30 XLM treasury:till"), base, "call")).
+		send(t, base, hal)
+	note("guarded treasury: %s", treasury)
+	note("hal seed:       %s", hal.Seed())
+	note("call pay (hal): %s/call#%s", base,
+		linkToken(t, chat.ask(halID, "hal", "/pay 12 to "+w.recipient+" asset:XLM treasury:till"), base, "call"))
 }
