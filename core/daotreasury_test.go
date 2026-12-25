@@ -33,6 +33,8 @@ type chainFake struct {
 	refuse error
 
 	created   []api.CreateTreasuryParams
+	guarded   []api.CreateGuardedParams
+	paid      []string
 	adopted   []string
 	proposed  []treasuryabi.Action
 	notes     []string

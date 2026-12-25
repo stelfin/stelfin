@@ -82,6 +82,10 @@ type Sender interface {
 	AdoptContractTreasury(ctx context.Context, scope api.Scope, address, label string,
 		member store.Member, by store.IdentityID) (*api.TreasuryState, error)
 	ContractTreasuryState(ctx context.Context, scope api.Scope, treasury store.Treasury) (*api.TreasuryState, error)
+	CreateGuardedTreasury(ctx context.Context, scope api.Scope, p api.CreateGuardedParams) (*api.GuardedState, error)
+	GuardedTreasuryState(ctx context.Context, scope api.Scope, treasury store.Treasury) (*api.GuardedState, error)
+	PayGuarded(ctx context.Context, scope api.Scope, treasury store.Treasury, member store.Member,
+		asset txnbuild.Asset, to string, amount money.Stroops) (*api.PreparedCall, error)
 	ChainProposals(ctx context.Context, scope api.Scope, treasury store.Treasury, limit int) ([]api.ChainProposal, error)
 	ChainProposalByID(ctx context.Context, scope api.Scope, treasury store.Treasury, id uint32) (*api.ChainProposal, error)
 	ProposeOnChain(ctx context.Context, scope api.Scope, treasury store.Treasury, member store.Member,
@@ -98,6 +102,7 @@ type Sender interface {
 	SettleOnChain(ctx context.Context, scope api.Scope, treasury store.Treasury, id uint32) (string, error)
 	PayAction(asset txnbuild.Asset, to string, amount money.Stroops) (treasuryabi.Action, error)
 	TreasuryAsset(text string) (txnbuild.Asset, error)
+	TokenName(contract string) string
 	DescribeAction(a treasuryabi.Action) string
 	WaitingCalls(ctx context.Context, scope api.Scope) (int, error)
 }

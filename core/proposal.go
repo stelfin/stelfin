@@ -31,6 +31,9 @@ func (s *Service) pay(ctx context.Context, r *request) error {
 	if treasury.Kind == store.TreasuryContract {
 		return s.payFromContract(ctx, r, treasury)
 	}
+	if treasury.Kind == store.TreasuryGuarded {
+		return s.payFromGuarded(ctx, r, treasury)
+	}
 
 	// An account pays in the asset this deployment is set up with, and this
 	// command has no way to say another. Asked for one, it says so. Paying the
