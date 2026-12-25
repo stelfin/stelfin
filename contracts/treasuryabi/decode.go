@@ -96,6 +96,18 @@ func AsVote(v xdr.ScVal) (approve, voted bool, err error) {
 	}
 }
 
+// Fields reads a struct of a contract whose types are not in this package,
+// requiring exactly the names given.
+func Fields(v xdr.ScVal, names ...string) (map[string]xdr.ScVal, error) {
+	return fieldsOf(v, names...)
+}
+
+// Variant reads an enum: its name, and what it carries if anything.
+func Variant(v xdr.ScVal) (name string, payload []xdr.ScVal, err error) { return variantOf(v) }
+
+// AsVec reads a list.
+func AsVec(v xdr.ScVal) ([]xdr.ScVal, error) { return asVec(v) }
+
 func asVec(v xdr.ScVal) ([]xdr.ScVal, error) {
 	if v.Type != xdr.ScValTypeScvVec {
 		return nil, fmt.Errorf("%w: wanted a list, got %s", ErrShape, v.Type)

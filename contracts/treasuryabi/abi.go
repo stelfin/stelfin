@@ -183,6 +183,12 @@ func Memo(memo [32]byte) xdr.ScVal {
 	return xdr.ScVal{Type: xdr.ScValTypeScvBytes, Bytes: &b}
 }
 
+// Struct renders a struct of a contract whose types are not in this package.
+func Struct(fields map[string]xdr.ScVal) xdr.ScVal { return structOf(fields) }
+
+// Vec renders a list of values.
+func Vec(items []xdr.ScVal) xdr.ScVal { return vec(items) }
+
 func vec(items []xdr.ScVal) xdr.ScVal {
 	v := xdr.ScVec(items)
 	p := &v
