@@ -64,7 +64,7 @@ type Kept struct {
 	Problem string
 }
 
-// KeepContractsAlive tops up the lifetime of the treasury code and of every
+// KeepContractsAlive tops up the lifetime of what treasuries share and of every
 // treasury's instance that is running low, and reports what it did.
 //
 // Nothing is reported for what had plenty left, which is the usual case and is
@@ -78,7 +78,7 @@ func (s *Service) KeepContractsAlive(ctx context.Context) ([]Kept, error) {
 		return nil, nil
 	}
 
-	code, err := settlement.ContractCodeKey(cfg.WasmHash)
+	shared, err := cfg.shared()
 	if err != nil {
 		return nil, err
 	}
@@ -86,7 +86,10 @@ func (s *Service) KeepContractsAlive(ctx context.Context) ([]Kept, error) {
 	if err != nil {
 		return nil, err
 	}
-	keys := []xdr.LedgerKey{code}
+	keys := make([]xdr.LedgerKey, 0, len(shared)+len(addresses))
+	for _, s := range shared {
+		keys = append(keys, s.key)
+	}
 	for _, address := range addresses {
 		key, err := settlement.ContractInstanceKey(address)
 		if err != nil {
@@ -102,17 +105,19 @@ func (s *Service) KeepContractsAlive(ctx context.Context) ([]Kept, error) {
 
 	var report []Kept
 
-	// The code, on its own: it is most of the cost, and its failing should
-	// not hold up anything else.
-	switch life := lives[0]; {
-	case !life.Found:
-		report = append(report, Kept{
-			What: "the treasury code",
-			Problem: "it is not on the network: never uploaded, or archived. No treasury can be used " +
-				"until it is uploaded again (make build-contracts, then stellar contract upload)",
-		})
-	case life.Remaining < keepFloor:
-		report = append(report, s.extend(ctx, cfg, "the treasury code", []xdr.LedgerKey{code}, life.Remaining))
+	// What treasuries share, one at a time: the code is most of the cost, and
+	// one failing should not hold up anything else.
+	for i, it := range shared {
+		switch life := lives[i]; {
+		case !life.Found:
+			report = append(report, Kept{
+				What: it.what,
+				Problem: "it is not on the network: never uploaded, or archived. No treasury that runs it can " +
+					"be used until it is uploaded again (make build-contracts, then stellar contract upload)",
+			})
+		case life.Remaining < keepFloor:
+			report = append(report, s.extend(ctx, cfg, it.what, []xdr.LedgerKey{it.key}, life.Remaining))
+		}
 	}
 
 	// Then the treasuries that are running low, a batch at a time.
@@ -132,7 +137,7 @@ func (s *Service) KeepContractsAlive(ctx context.Context) ([]Kept, error) {
 		report = append(report, s.extend(ctx, cfg, what, low, least))
 		low, least = nil, 0
 	}
-	for i, life := range lives[1:] {
+	for i, life := range lives[len(shared):] {
 		switch {
 		case !life.Found:
 			missing++
@@ -140,7 +145,7 @@ func (s *Service) KeepContractsAlive(ctx context.Context) ([]Kept, error) {
 			if len(low) == 0 || life.Remaining < least {
 				least = life.Remaining
 			}
-			low = append(low, keys[i+1])
+			low = append(low, keys[len(shared)+i])
 			if len(low) == keepBatch {
 				flush()
 			}
@@ -155,6 +160,44 @@ func (s *Service) KeepContractsAlive(ctx context.Context) ([]Kept, error) {
 		})
 	}
 	return report, nil
+}
+
+// sharedEntry is something on the network that every treasury of a kind needs.
+type sharedEntry struct {
+	what string
+	key  xdr.LedgerKey
+}
+
+// shared is the code treasuries run and the policy contracts guarded ones
+// call, which nobody else is keeping alive.
+func (c *ContractTreasuryConfig) shared() ([]sharedEntry, error) {
+	var (
+		out     []sharedEntry
+		problem error
+	)
+	add := func(what string, key xdr.LedgerKey, err error) {
+		problem = errors.Join(problem, err)
+		out = append(out, sharedEntry{what, key})
+	}
+	code := func(what, hash string) {
+		key, err := settlement.ContractCodeKey(hash)
+		add(what, key, err)
+	}
+	instance := func(what, address string) {
+		key, err := settlement.ContractInstanceKey(address)
+		add(what, key, err)
+	}
+	code("the treasury code", c.WasmHash)
+	if g := c.Guarded; g != nil {
+		code("the guarded treasury code", g.WasmHash)
+		for _, hash := range g.PolicyCode {
+			code("a guarded treasury's policy code", hash)
+		}
+		instance("the payee policy", g.Policies.Payees)
+		instance("the spending policy", g.Policies.Spending)
+		instance("the threshold policy", g.Policies.Threshold)
+	}
+	return out, problem
 }
 
 // extend sends one extension, asking for less each time it would cost too

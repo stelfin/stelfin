@@ -121,6 +121,9 @@ type ContractTreasuryConfig struct {
 	RelayAddress string
 	// SignRelay signs as that account.
 	SignRelay func(*txnbuild.Transaction) (*txnbuild.Transaction, error)
+	// Guarded is what a treasury held by a smart account needs, or nil where
+	// its contracts are not on this network.
+	Guarded *GuardedConfig
 }
 
 // relaying serialises what the relay account sends.
@@ -600,38 +603,47 @@ func (s *Service) CreateContractTreasury(
 		return nil, fmt.Errorf("api: salt for a new treasury: %w", err)
 	}
 
-	relaying.Lock()
-	defer relaying.Unlock()
-
-	prepared, err := s.settle.PrepareCreate(ctx, settlement.CreateRequest{
-		Source:      cfg.RelayAddress,
-		WasmHash:    cfg.WasmHash,
-		Salt:        salt,
-		Constructor: []xdr.ScVal{policy, members, recipients},
-	})
-	if err != nil {
-		return nil, refusalOf(err)
-	}
-	signed, err := cfg.SignRelay(prepared.Transaction)
-	if err != nil {
-		return nil, fmt.Errorf("api: sign the creation of a treasury: %w", err)
-	}
-	result, err := s.settle.SubmitSoroban(ctx, signed)
+	address, hash, err := s.createByRelay(ctx, cfg, cfg.WasmHash, salt, []xdr.ScVal{policy, members, recipients})
 	if err != nil {
 		return nil, err
 	}
-	if result.Failed {
-		return nil, fmt.Errorf("%w: creating the treasury (transaction %s)", ErrCallFailedOnChain, result.Hash)
-	}
 
-	treasury, err := s.store.AddContractTreasury(ctx, scope.Org, prepared.Address, p.Label, p.By)
+	treasury, err := s.store.AddContractTreasury(ctx, scope.Org, address, p.Label, p.By)
 	if err != nil {
 		// It exists and this deployment has no record of it. Said with the
 		// address, because that is the only handle anybody has on it now.
 		return nil, fmt.Errorf("api: treasury %s was created (transaction %s) and could not be recorded: %w",
-			prepared.Address, result.Hash, err)
+			address, hash, err)
 	}
 	return s.treasuryState(ctx, cfg, treasury)
+}
+
+// createByRelay creates a contract from the relay account, which gets nothing
+// for it, and returns where it is and the transaction that made it.
+func (s *Service) createByRelay(
+	ctx context.Context, cfg *ContractTreasuryConfig, wasmHash string, salt [32]byte, constructor []xdr.ScVal,
+) (address, hash string, err error) {
+	relaying.Lock()
+	defer relaying.Unlock()
+
+	prepared, err := s.settle.PrepareCreate(ctx, settlement.CreateRequest{
+		Source: cfg.RelayAddress, WasmHash: wasmHash, Salt: salt, Constructor: constructor,
+	})
+	if err != nil {
+		return "", "", refusalOf(err)
+	}
+	signed, err := cfg.SignRelay(prepared.Transaction)
+	if err != nil {
+		return "", "", fmt.Errorf("api: sign the creation of a treasury: %w", err)
+	}
+	result, err := s.settle.SubmitSoroban(ctx, signed)
+	if err != nil {
+		return "", "", err
+	}
+	if result.Failed {
+		return "", "", fmt.Errorf("%w: creating the treasury (transaction %s)", ErrCallFailedOnChain, result.Hash)
+	}
+	return prepared.Address, result.Hash, nil
 }
 
 // AdoptContractTreasury records a treasury contract that already exists.
@@ -727,7 +739,7 @@ func (s *Service) prepareMemberCall(ctx context.Context, scope Scope, c memberCa
 	if _, err := s.contractTreasuriesOn(); err != nil {
 		return nil, err
 	}
-	if c.Treasury.Kind != store.TreasuryContract || c.Treasury.Org != scope.Org {
+	if c.Treasury.Kind == store.TreasuryClassic || c.Treasury.Org != scope.Org {
 		return nil, ErrNotContractTreasury
 	}
 	if !c.Member.HasAddress() {
@@ -754,7 +766,13 @@ func (s *Service) prepareMemberCall(ctx context.Context, scope Scope, c memberCa
 		}
 		return nil, refusalOf(err)
 	}
+	return s.recordMemberCall(ctx, scope, c, prepared)
+}
 
+// recordMemberCall keeps a built call for its member to sign.
+func (s *Service) recordMemberCall(
+	ctx context.Context, scope Scope, c memberCall, prepared *settlement.PreparedCall,
+) (*PreparedCall, error) {
 	hash, err := prepared.Transaction.HashHex(s.settle.Network())
 	if err != nil {
 		return nil, fmt.Errorf("api: hash call: %w", err)

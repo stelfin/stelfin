@@ -83,6 +83,7 @@ const (
 	daveID  = int64(4204) // the same, in a real browser, when E2E_HOLD is set
 	eveID   = int64(4205) // brings her own wallet, and signs in it
 	gailID  = int64(4206) // votes in a treasury held by a contract, in a real browser
+	halID   = int64(4207) // pays from a guarded treasury, in a real browser
 
 	// Discord. A different platform, with ids from a different space.
 	discordApp   = "880000000000000001"

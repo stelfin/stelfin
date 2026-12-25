@@ -88,10 +88,14 @@
   // The policy contracts this page reads, by address. A policy contract is
   // deployed once and serves every account that installs it, so these are
   // stelfin's own deployments, written here when they are made, the way a
-  // treasury's interface is written into treasury.js. None is deployed yet, so
-  // every policy reads as one this page does not know, which is the safe way
-  // to be wrong.
-  const POLICIES = {};
+  // treasury's interface is written into treasury.js. They are the `instance`s
+  // in contracts/deployments.json, which smartaccount.test.js checks. The payee
+  // policy is not here: this page has no words for one yet, so it reads as one
+  // the page does not know, which is the safe way to be wrong.
+  const POLICIES = {
+    CAYOUQNX5CTYZA32SF26EMH5SBPE4YMQ4WQMQTZAKSQS6Y5OBJAXRTIM: "simple_threshold",
+    CA5KDGHNBGWEKZ5YOSJEORZMPHHJRCSO3QZCENIU4OATF6LFUSFDJQ74: "spending_limit",
+  };
 
   const POLICY_KINDS = ["simple_threshold", "weighted_threshold", "spending_limit"];
 

@@ -1,11 +1,11 @@
 # A workspace of its own, apart from ../Cargo.toml, because OpenZeppelin's
 # stellar-accounts 0.8.0 is built on soroban-sdk 28 and the treasury contracts
 # there are pinned to soroban-sdk 27.0.6. Moving those to 28 would change the
-# committed WASM hashes of dao_treasury and connector_registry for a contract
-# that is still a spike. See README.md beside this file.
+# committed WASM hashes of dao_treasury and connector_registry, which are
+# deployed and have not changed. See README.md beside this file.
 [workspace]
 resolver = "2"
-members = ["payee-policy", "threshold-policy", "treasury-account"]
+members = ["payee-policy", "spending-policy", "threshold-policy", "treasury-account"]
 
 [workspace.package]
 version = "0.1.0"
@@ -19,6 +19,8 @@ repository = "https://github.com/ezedike-evan/stelfin"
 # byte of generated code would turn that check red.
 soroban-sdk = "=28.0.0"
 stellar-accounts = "=0.8.0"
+payee-policy = { path = "payee-policy" }
+spending-policy = { path = "spending-policy" }
 threshold-policy = { path = "threshold-policy" }
 treasury-account = { path = "treasury-account" }
 

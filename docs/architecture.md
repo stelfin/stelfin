@@ -72,7 +72,7 @@ Package layout:
 | `ledger/`, `ledger/store/` | the double-entry engine, migrations, and every org-scoped query in the system |
 | `settlement/` | transaction construction, description, submission — classic and Soroban |
 | `ingestion/` | Horizon and Soroban event ingestion |
-| `contracts/` | the Rust Soroban workspace (`dao-treasury`, `connector-registry`) and deployment metadata; `contracts/accounts/` is a separate workspace for the smart-account spike, not deployed |
+| `contracts/` | the Rust Soroban workspace (`dao-treasury`, `connector-registry`) and deployment metadata; `contracts/accounts/` is a separate workspace for the guarded treasury: a smart account and its policy contracts |
 | `contracts/treasuryabi` | Go ABI encoding/decoding for the Soroban treasury contract |
 | `web/` | the static pages that verify and sign |
 | `marketing/` | the public site (a separate Next.js module) |
@@ -243,12 +243,13 @@ that reads them (`web/static/treasury.js`). Each is tested against one file,
 `contracts/dao-treasury/testdata/abi.tsv`, which the contract's own suite
 writes from its real types.
 
-The planned smart-account treasury gets the same treatment for changes to its
-rules. `web/static/smartaccount.js` pins the seven rule-changing functions of
+A guarded treasury's values are held to the same rule, against
+`contracts/accounts/treasury-account/testdata/abi.tsv`. Changes to its rules
+get the same treatment, ahead of there being a way to make one from the chat. `web/static/smartaccount.js` pins the seven rule-changing functions of
 OpenZeppelin `stellar-accounts` v0.8.0, says each in words from the call's
 values, and refuses anything else. It reads a policy's setting only for a
-policy contract whose address is pinned in that file, and none is pinned until
-stelfin deploys them. Its table is tested against the signatures copied from
+policy contract whose address is pinned in that file: the threshold and spending
+policies stelfin has deployed. A payee policy reads as one it does not know. Its table is tested against the signatures copied from
 the tag into `web/testdata/stellar-accounts-v0.8.0.txt`. The signing page does
 not load it yet.
 
@@ -578,12 +579,42 @@ What it does not cover, stated so nobody finds it out:
   the unlisted payees, whether it is met, and in `blocked` a sentence saying
   why it refuses the payment outright. The page does not show it yet.
 
-#### On chain, for a smart-account treasury (proposed)
+#### On chain, for a smart-account treasury
 
-Nothing in this section is built. It is the mapping to agree on before any
-compiler is written, because the two models do not line up one to one.
+**What is built** is the narrowest useful part of what follows, on testnet and
+not audited. `/create-treasury ops alone:500 together:2 recipients:G…` creates
+a third kind of treasury, `guarded`:
 
-The plan is a third kind of treasury. Each treasury would get its own smart
+- a `Default` rule that needs `together` of the members, for everything;
+- one rule for one asset, under which any one member may pay up to `alone` in
+  all over a rolling day, and only the recipients when some are named
+  (`AssetRules` compiles it, `smartaccount.Constructor` encodes it, and the
+  account's constructor writes it).
+
+A payment under the second rule is one signature on the ordinary call page.
+The member's wallet is the transaction's source, so their approval of the
+account's `__check_auth` is covered by the signature on the transaction
+(`settlement.PrepareSmartCall`). That answers question 8 below for one signer.
+`web/static/treasury.js` refuses such a call unless the member's authority
+covers that check, on that treasury, and nothing beneath it. A refusal by the
+rules is found in simulation, before anybody signs. The host reports it only as
+a failed authorisation, and the policy's code is read from the diagnostic
+events (`accountRefusal` in `settlement/soroban.go`).
+
+stelfin is not a signer. It creates the account, pays fees and builds calls.
+`make demo-treasury` takes the server's own key and a member's and sends the
+payments the rules forbid, straight to the network, which refuses each one.
+What it did last is in `docs/evidence/guarded-treasury.json`.
+
+**What is not built:** collecting a second member's signature in the chat, so a
+payment that needs `together` cannot be made from there, and nor can a change
+to the rules. The account takes both, and the same command shows a payment
+signed by two. There are no tiers beyond the first, no roles and no hold, and a
+member who joins or leaves is not carried over. The rest of this section is the
+mapping those would follow, and it is still a proposal, because the two models
+do not line up one to one.
+
+The plan is that each treasury gets its own smart
 account built from OpenZeppelin `stellar-accounts` v0.8.0, whose context rules
 mirror the approval policy in force. Members stay `Delegated` signers, using
 the wallets they already have. **`dao_treasury` is unchanged.** It keeps no
@@ -624,7 +655,7 @@ approval policy, and none of this goes into it, for the reason given in
   muxed ID included. Its own warning says a signer who is also in another
   rule, such as a `Default` rule without the guard, can pay anyone through
   that rule.
-- **stelfin has a payee list of its own, not deployed.**
+- **stelfin has a payee list of its own, on testnet.**
   `contracts/accounts/payee-policy` does the same job on v0.8.0, and has not
   been audited. It differs from `recipient_guard` in two ways: it holds 200
   payees, as an approval policy can, and not 20, and a listed account covers

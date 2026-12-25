@@ -123,6 +123,11 @@ func (s *Service) treasuries(ctx context.Context, r *request) error {
 				name, t.Address)
 			continue
 		}
+		if t.Kind == store.TreasuryGuarded {
+			fmt.Fprintf(&b, "\n· %s — %s\n  its members sign for it, under rules the network checks; /rules shows them",
+				name, t.Address)
+			continue
+		}
 		// The threshold is reported as of the last read and said to be so. A
 		// number presented as current, and stale, is worse than one that admits
 		// its age — somebody would plan a payment around it.

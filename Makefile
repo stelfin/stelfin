@@ -60,6 +60,11 @@ dev: ## Run the server locally: embedded Postgres, .env, testnet. No setup
 e2e: ## Walk the whole flow against live testnet: setup, link, propose, sign, execute
 	$(GO) test -tags=e2e ./e2e/ -count=1 -v -timeout 15m
 
+.PHONY: demo-treasury
+demo-treasury: ## Create a guarded treasury on live testnet, pay from it, then try to break its rules
+	STELFIN_DEMO_RECORD=$(CURDIR)/docs/evidence/guarded-treasury.json \
+		$(GO) test -tags=e2e ./e2e/ -run TestGuardedTreasuryEndToEnd -count=1 -v -timeout 10m
+
 .PHONY: e2e-browser
 e2e-browser: ## The same flow, with every signing page walked in headless Chrome
 	@GO=$(GO) NODE=$(NODE) ./e2e/browser/run.sh
@@ -81,6 +86,8 @@ test-contracts: ## The Rust contracts, including the negative-auth suite
 lint-contracts: ## Formatting and clippy warnings in the Rust contracts
 	$(CARGO) fmt --manifest-path contracts/Cargo.toml --all -- --check
 	$(CARGO) clippy --manifest-path contracts/Cargo.toml --all-targets -- -D warnings
+	$(CARGO) fmt --manifest-path contracts/accounts/Cargo.toml --all -- --check
+	$(CARGO) clippy --manifest-path contracts/accounts/Cargo.toml --all-targets -- -D warnings
 
 # The stellar CLI that built the committed WASM. It writes its own version into
 # every contract it builds (`cliver` in the contractmetav0 section), so a newer
@@ -117,7 +124,7 @@ verify-wasm: check-wasm-tools ## Rebuild the contracts and check them against th
 	STELFIN_REQUIRE_WASM_TOOLCHAIN=1 $(GO) test ./contracts/ -run TestTheCommittedHashesAreThisSourcesHashes -count=1 -v
 
 .PHONY: build-accounts
-build-accounts: ## Build the smart-account spike's WASM (not deployed, no committed hash)
+build-accounts: check-wasm-tools ## Build the guarded treasury's WASM the committed hashes are taken from
 	@cd contracts/accounts && stellar contract build
 
 .PHONY: test-deploy

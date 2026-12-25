@@ -18,6 +18,8 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+
+	"github.com/stellar/go-stellar-sdk/strkey"
 )
 
 //go:embed deployments.json
@@ -33,6 +35,13 @@ const (
 const (
 	DAOTreasury       = "dao_treasury"
 	ConnectorRegistry = "connector_registry"
+
+	// The treasury held by a smart account, and the policy contracts its rules
+	// point at. Built from contracts/accounts.
+	TreasuryAccount = "treasury_account"
+	PayeePolicy     = "payee_policy"
+	SpendingPolicy  = "spending_policy"
+	ThresholdPolicy = "threshold_policy"
 )
 
 // ErrNotDeployed reports a contract that has not been uploaded to a network.
@@ -52,11 +61,17 @@ type Deployment struct {
 	// followed back to a ledger by anyone.
 	UploadTx   string `json:"upload_tx"`
 	UploadedAt string `json:"uploaded_at"`
+	// Instance is the contract itself, for one that is deployed once and shared
+	// by every treasury. Empty for one that is created per treasury.
+	Instance string `json:"instance,omitempty"`
 }
 
 type contractEntry struct {
-	Package  string                `json:"package"`
-	Networks map[string]Deployment `json:"networks"`
+	Package string `json:"package"`
+	// Workspace is the Cargo workspace the package is in, relative to this
+	// directory. Empty for this directory's own.
+	Workspace string                `json:"workspace,omitempty"`
+	Networks  map[string]Deployment `json:"networks"`
 }
 
 type manifest struct {
@@ -78,6 +93,9 @@ func init() {
 			}
 			if err := checkHash(deployment.UploadTx); err != nil {
 				panic(fmt.Sprintf("contracts: %s on %s: upload tx %v", name, network, err))
+			}
+			if deployment.Instance != "" && !strkey.IsValidContractAddress(deployment.Instance) {
+				panic(fmt.Sprintf("contracts: %s on %s: %q is not a contract", name, network, deployment.Instance))
 			}
 		}
 	}
@@ -124,4 +142,14 @@ func PackageOf(contract string) (string, error) {
 		return "", fmt.Errorf("contracts: no contract named %q", contract)
 	}
 	return entry.Package, nil
+}
+
+// WorkspaceOf reports the Cargo workspace a contract's package is in, relative
+// to this directory.
+func WorkspaceOf(contract string) (string, error) {
+	entry, ok := loaded.Contracts[contract]
+	if !ok {
+		return "", fmt.Errorf("contracts: no contract named %q", contract)
+	}
+	return entry.Workspace, nil
 }

@@ -8,6 +8,69 @@ money. Discord is coming soon: the transport is built but no public bot runs
 it yet. To run your own, see
 [docs/running-locally.md](docs/running-locally.md).
 
+## A group treasury its own bot cannot break
+
+A bot that runs a group's money is usually a bot the group has to trust. In
+stelfin you agree the rules in the chat, in one line:
+
+```
+/create-treasury ops alone:500 together:2 recipients:G…
+```
+
+Any one member may now pay up to 500 a day, by themselves, and only to those
+recipients. Anything else takes two of them. Those rules are not kept in
+stelfin's database. They are written into the treasury's own account on Stellar,
+and the network checks every payment against them, stelfin's included.
+
+So we tried to break one, using stelfin's own server key and then a member's,
+with the bot's checks left out. Each attempt was sent to the network, and the
+network refused it:
+
+| What was sent | What the network did | Transaction |
+| --- | --- | --- |
+| Ada puts 60 XLM in | Paid | [341c00f0](https://stellar.expert/explorer/testnet/tx/341c00f0b35b076db150dac0b29227885325fa563564ea5d2f98ba7577c05019) |
+| Ada alone pays 12 XLM to the listed payee | Paid | [664d195b](https://stellar.expert/explorer/testnet/tx/664d195bed5038492e1c6b74364ac66f9ad036ff2497b32a597cd4ae5b21f1b1) |
+| stelfin's own server key signs a payment to itself | **Refused**: not one of the signers (3016) | [88ae7434](https://stellar.expert/explorer/testnet/tx/88ae7434879878d9afbc6a34a55c079f153b3196028ac1e3efe923a53f27f94c) |
+| stelfin's own server says Ada signed, and she did not | **Refused**: no signature from Ada | [6db8ab23](https://stellar.expert/explorer/testnet/tx/6db8ab23e1a25ef071326539c7fe43689994a80016c761a76d96570d0828655b) |
+| Ada alone pays a stranger | **Refused**: payee not on the list (4005) | [97efbb9e](https://stellar.expert/explorer/testnet/tx/97efbb9e84cb5513dc2ca58795cb094b1530b357f6ab0f60212e316cdb339db3) |
+| Ada alone pays the listed payee more than is left of the day's limit | **Refused**: over the limit (3221) | [ebb536e1](https://stellar.expert/explorer/testnet/tx/ebb536e1bc451bb1746fe00a6f51d2771824b0e146513d6bc57b0f20a91ac637) |
+| Ada alone removes the rule | **Refused**: one signature, two needed (3202) | [075830b7](https://stellar.expert/explorer/testnet/tx/075830b700514bd9e75e88549d2a1c3a8a20ae95249d8e7f19de5b9dc900fa60) |
+| Ada and Ben together pay the stranger 5 XLM | Paid | [3a132ab0](https://stellar.expert/explorer/testnet/tx/3a132ab0ead4d12c00d89778a8d6b68ddaecbc242b79affe4aea60ce8777428c) |
+
+That treasury is [`CAOGA5…5J72`](https://stellar.expert/explorer/testnet/contract/CAOGA5OJVF6NSY2AIQGHMEAZK63URPU7VNOVCREVOCMX4JT7CJ235J72),
+created with a 20 XLM limit. Run it yourself, with a new treasury and new
+throwaway accounts, in about two minutes. It needs Go and a network connection:
+
+```bash
+make demo-treasury
+```
+
+**What it does not do yet.** It is on testnet and has not been audited. From the
+chat you can make the payments one member may make alone. The account accepts a
+payment signed by two, as the last row shows, but the bot cannot collect the
+second signature yet, and nor can it change the rules once they are set. The
+limit covers one asset, and is one amount shared by all the members.
+
+## What we built during Full Orbit
+
+stelfin existed before Stellar Hacks: Full Orbit began on 14 December 2026: the
+bot, the signing pages, treasuries held by a classic multisig account, and
+treasuries whose members vote in a contract. The guarded treasury above is what
+this entry is about, and all of the following was written since then, some of it by
+the project's contributors (the commit history says who wrote what):
+
+- the policy contracts and the treasury account in [`contracts/accounts`](contracts/accounts),
+  built on OpenZeppelin's smart accounts, with the payee list stelfin's own;
+- the compiler from a policy to on-chain rules, and the encoding of them, in
+  [`contracts/smartaccount`](contracts/smartaccount);
+- signing for a smart account with one ordinary wallet signature
+  ([`settlement/smartcall.go`](settlement/smartcall.go));
+- the chat commands, and a signing page that refuses to sign if a payment asks
+  for any authority beyond it;
+- the live run that produced the table above ([`e2e/guarded_test.go`](e2e/guarded_test.go)).
+
+## What else it does
+
 stelfin lets a DAO act on-chain from the group chat it already lives in: payments,
 payroll, trustlines, swaps and contract calls, each a proposal that goes to the
 treasury's signers. `/pay 250 to G…` opens a proposal; a sentence like "send 5 to mum" is turned
@@ -44,6 +107,9 @@ browser re-derives what it signs, what was accepted on purpose — are in
 
 ## Table of contents
 
+- [A group treasury its own bot cannot break](#a-group-treasury-its-own-bot-cannot-break)
+- [What we built during Full Orbit](#what-we-built-during-full-orbit)
+- [What else it does](#what-else-it-does)
 - [How it works](#how-it-works)
 - [Tech stack](#tech-stack)
 - [Getting started](#getting-started)
@@ -99,7 +165,8 @@ enforced by stelfin, not by the network.** stelfin checks them before it propose
 a payment and again before it submits one; a signer who signs and submits with
 another wallet is bound only by the account's thresholds. A treasury held by the
 `dao_treasury` contract has no stelfin policy: its members' votes and its waiting
-period are its rules, and the network enforces those.
+period are its rules, and the network enforces those. A guarded treasury has none
+either: its rules are in its account.
 
 ## Tech stack
 
@@ -187,7 +254,8 @@ descriptions; the essentials:
 
 ## Contracts
 
-Two Soroban contracts, in `contracts/`, written in Rust.
+Six Soroban contracts, in `contracts/`, written in Rust. `dao_treasury` and
+`connector_registry` come first here, and the four behind a guarded treasury after.
 
 **`dao_treasury`** holds a DAO's policy and its proposals in one state machine:
 members with voting weight, quorum and approval measured separately, a voting
@@ -207,6 +275,12 @@ connector's declared tool surface, which is the check a capability list cannot
 make — a server granted "read a spreadsheet" that later answers with a tool
 transferring funds passes every capability check and fails this one.
 
+**`treasury_account`** is a guarded treasury: an OpenZeppelin smart account whose
+signers are the members' own wallets. It is created with its rules in it. The rules
+point at three policy contracts, each deployed once and shared: **`threshold_policy`**
+and **`spending_policy`**, which are OpenZeppelin's, and **`payee_policy`**, which is
+stelfin's. See [contracts/accounts](contracts/accounts/README.md).
+
 ### What is on chain
 
 Uploaded to **testnet**. One WASM upload per network; a contract instance per
@@ -217,13 +291,20 @@ DAO is created on demand and recorded in Postgres, not here.
 | `dao_treasury`       | `e229a1d4f0fcbe5deb9abb78ed99db0c186a4254d15bf62c04e0727d9e64d14a` | [tx](https://stellar.expert/explorer/testnet/tx/16d9f08e497f778845b46e12a1d378ef573a5109912aebfa653984ad1387bc04) |
 | `connector_registry` | `6cad0c30c52b95babaa4f84aa40df1418459b901acbaed57cbb3937d415bf3cf` | [tx](https://stellar.expert/explorer/testnet/tx/5d0ceaff2c884b2568c7806243d16e2b407ab2517c921e9d5bbebda587d6cf58) |
 
+| Contract | WASM hash | Upload | Instance |
+| --- | --- | --- | --- |
+| `treasury_account` | `c2c4909af2ac404a0478a45929b41e82f8e1bd85144964c9929f450b53f9400b` | [tx](https://stellar.expert/explorer/testnet/tx/b0615bf4116d876308b2d1d2479bd217bb67bd180abdb32006b57763beec8631) | one per treasury |
+| `threshold_policy` | `6d01a78b9a483baca06032151c5f586505f3a375d69631deee90f8d823487a7a` | [tx](https://stellar.expert/explorer/testnet/tx/e57c6c03d0e4d090d6cf47846fb6600ea6de4aa2a9fdeb55f9ec2c1965014c30) | [CAYOUQ…RTIM](https://stellar.expert/explorer/testnet/contract/CAYOUQNX5CTYZA32SF26EMH5SBPE4YMQ4WQMQTZAKSQS6Y5OBJAXRTIM) |
+| `spending_policy` | `0d41238f009df884db5f0f591d7360f92f0aa94e598cbde518a063a03d9b99ce` | [tx](https://stellar.expert/explorer/testnet/tx/def280e82168f1aebf37cbfef24ec419f258ee1286d67bd3fb335c62484ca752) | [CA5KDG…JQ74](https://stellar.expert/explorer/testnet/contract/CA5KDGHNBGWEKZ5YOSJEORZMPHHJRCSO3QZCENIU4OATF6LFUSFDJQ74) |
+| `payee_policy` | `644a87ade45ddb6d07418b6856ecd57f956b50cef324f43aeae0129c66d4757b` | [tx](https://stellar.expert/explorer/testnet/tx/531cb40ec3ba42899494f23fe0babd833e2d641cbaed3db72be634b22df254ca) | [CDHON2…V4ZF](https://stellar.expert/explorer/testnet/contract/CDHON2V7V53KHIIRMGOUJ3RA5W7QHICUNALT33VF6GNCQCPA26L2V4ZF) |
+
 Those hashes are not taken on trust. `contracts/deployments.json` is embedded in
-the binary, one test rebuilds both contracts and checks the hashes match this
+the binary, one test rebuilds every contract and checks the hashes match this
 source, and `go test -tags=integration ./contracts/` reads the contract-code
 entry back off the network and hashes what it returns. The last of those cannot
 pass unless the upload really happened.
 
-Both hashes are built with rustc `1.97.1` (`contracts/rust-toolchain.toml`) and
+All of them are built with rustc `1.97.1` (`contracts/rust-toolchain.toml`) and
 `stellar` CLI `25.2.0` (`STELLAR_CLI_VERSION` in the `Makefile`); the WASM on
 testnet names those same versions in its own metadata. Any other compiler or CLI
 produces different bytes from the same source — see

@@ -88,7 +88,7 @@
       case 422:
         return [
           "The treasury's contract refused it.",
-          "It reached the network and the contract said no, which means something changed after this page was made — a vote that closed, most often. Nothing was paid. Ask stelfin in your chat where things stand.",
+          "It reached the network and the contract said no, which means something changed after this page was made — a vote that closed, or a limit another member has since used. Nothing was paid. Ask stelfin in your chat where things stand.",
           false,
         ];
       case 503:
@@ -176,6 +176,7 @@
       treasury: data.treasury,
       member: data.member,
       tokens: StelfinTreasury.tokens(data.assets, data.network_passphrase),
+      approvals: StelfinTreasury.approvals(data.xdr, data.network_passphrase),
     });
 
     // A proposal commits to its proposer's note, and the envelope carries the
@@ -266,6 +267,10 @@
       case "spend":
         heading = "Paid";
         lede = "The treasury has paid it out.";
+        break;
+      case "pay":
+        heading = "Paid";
+        lede = "The network checked it against the treasury's rules and paid it.";
         break;
       case "deposit":
         heading = "Deposited";

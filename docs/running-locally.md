@@ -307,6 +307,20 @@ sign their own call; stelfin pays the fee.
 | anyone with a role | `/proposals` | Each treasury's proposals. A contract numbers its own. |
 | anyone with a role | `/proposals 12` | What happened to proposal #12, in order: who created it, who signed, and how it ended. |
 
+A guarded treasury is not voted on. Its members sign for payments, and the
+network checks each one against rules the treasury carries itself. It needs
+two approvers with a wallet.
+
+| Who | Types | What happens |
+|---|---|---|
+| an admin | `/create_treasury ops alone:500 together:2 recipients:G…` | Creates it. Any one member may pay up to 500 in all over a day, and only to those recipients. Anything else takes two of them. `asset:XLM` sets the asset the 500 is in; leave out `recipients:` and one member may pay anybody. |
+| anyone with a wallet | `/deposit 100 XLM` | Moves their own money into it. |
+| a proposer who is a signer | `/pay 20 to G… asset:XLM` | One link and one signature, if the rules allow it. If not, the reply says which rule refused it, and nothing is built. |
+| anyone with a role | `/rules` | The signers, the limit, what is left of it now and the recipients, read from the network. |
+
+A payment that takes two of them, and a change to the rules, cannot be made from
+the chat yet. `make demo-treasury` makes a payment signed by two, on testnet.
+
 With both kinds of treasury in one workspace, a command about a numbered
 proposal is asked which: `treasury:ops`. On Discord that is an option of the
 command, as `asset` is on `/pay`.

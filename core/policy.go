@@ -42,6 +42,11 @@ func (s *Service) policy(ctx context.Context, r *request) error {
 	if err != nil || treasury.ID == 0 {
 		return err
 	}
+	if treasury.Kind == store.TreasuryGuarded {
+		return r.reply(ctx, fmt.Sprintf(
+			"%s carries its rules itself, and the network applies them, so stelfin keeps no approval "+
+				"policy of its own for it. /rules shows them.", treasuryName(treasury)))
+	}
 	if treasury.Kind != store.TreasuryClassic {
 		return r.reply(ctx, fmt.Sprintf(
 			"%s is held by a contract. Its members' votes and its waiting period are its rules, "+

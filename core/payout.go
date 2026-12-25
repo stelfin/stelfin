@@ -77,7 +77,7 @@ func (s *Service) startPayout(ctx context.Context, r *request, text string) erro
 	if err != nil || treasury.ID == 0 {
 		return err
 	}
-	if treasury.Kind == store.TreasuryContract {
+	if treasury.Kind != store.TreasuryClassic {
 		return r.reply(ctx, "Payouts are paid from an account treasury, and this one is held by a contract.")
 	}
 	payout, link, err := s.payouts.StartPayout(ctx, r.scope, api.StartPayoutParams{

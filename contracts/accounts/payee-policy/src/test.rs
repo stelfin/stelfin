@@ -23,7 +23,7 @@ use stellar_accounts::{
     smart_account::{AuthPayload, ContextRule, ContextRuleType, Signer, SmartAccountError},
 };
 use threshold_policy::ThresholdPolicy;
-use treasury_account::{TreasuryAccount, TreasuryAccountClient};
+use treasury_account::{PayRule, Policies, TreasuryAccount, TreasuryAccountClient};
 
 use crate::{
     Key, PayeeAdded, PayeePolicy, PayeePolicyAccountParams, PayeePolicyClient, PayeePolicyError,
@@ -579,9 +579,18 @@ impl Treasury {
         let limit = e.register(SpendingLimit, ());
         let policy = e.register(PayeePolicy, ());
         let members = addresses(e, 2);
+        // Created without rules of its own, and given this one afterwards.
+        let deployed = Policies {
+            payees: policy.clone(),
+            spending: limit.clone(),
+            threshold: threshold.clone(),
+        };
         let account = TreasuryAccountClient::new(
             e,
-            &e.register(TreasuryAccount, (members.clone(), 2u32, threshold.clone())),
+            &e.register(
+                TreasuryAccount,
+                (members.clone(), 2u32, deployed, Vec::<PayRule>::new(e)),
+            ),
         );
         let token = Address::generate(e);
         let listed = Vec::from_iter(e, payees.iter().map(|p| (*p).clone()));

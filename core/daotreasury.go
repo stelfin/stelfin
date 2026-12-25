@@ -5,11 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/stellar/go-stellar-sdk/strkey"
+	"github.com/stellar/go-stellar-sdk/txnbuild"
 
 	"github.com/stelfin/stelfin/api"
 	"github.com/stelfin/stelfin/chat"
@@ -94,14 +96,26 @@ func (s *Service) addressed(ctx context.Context, r *request, name string) (store
 		return store.Treasury{}, replied, err
 	}
 	contracts := 0
+	voted := list[:0:0]
 	for _, t := range list {
+		if t.Kind == store.TreasuryGuarded {
+			// Signed for and never voted on, so it has no proposals to mean.
+			if name != "" && (t.Address == name || strings.EqualFold(t.Label, name)) {
+				return store.Treasury{}, replied, r.reply(ctx, fmt.Sprintf(
+					"%s has no proposals: its members sign for each payment, and the network checks its rules. "+
+						"/rules shows them.", treasuryName(t)))
+			}
+			continue
+		}
 		if t.Kind == store.TreasuryContract {
 			contracts++
 		}
+		voted = append(voted, t)
 	}
 	if contracts == 0 {
 		return store.Treasury{}, classicTreasury, nil
 	}
+	list = voted
 
 	if name != "" {
 		for _, t := range list {
@@ -130,13 +144,21 @@ func (s *Service) addressed(ctx context.Context, r *request, name string) (store
 // onlyContract picks the contract treasury a command is for, when the command
 // means nothing for any other kind.
 func (s *Service) onlyContract(ctx context.Context, r *request, name, command string) (store.Treasury, bool, error) {
+	return s.heldTreasury(ctx, r, name, command, store.TreasuryContract)
+}
+
+// heldTreasury picks the treasury a command is for, among those of the kinds
+// it means something for.
+func (s *Service) heldTreasury(
+	ctx context.Context, r *request, name, command string, kinds ...string,
+) (store.Treasury, bool, error) {
 	list, err := s.store.Treasuries(ctx, r.org.ID)
 	if err != nil {
 		return store.Treasury{}, false, err
 	}
 	var held []store.Treasury
 	for _, t := range list {
-		if t.Kind == store.TreasuryContract {
+		if slices.Contains(kinds, t.Kind) {
 			held = append(held, t)
 		}
 	}
@@ -146,7 +168,13 @@ func (s *Service) onlyContract(ctx context.Context, r *request, name, command st
 			if t.Address != name && !strings.EqualFold(t.Label, name) {
 				continue
 			}
-			if t.Kind != store.TreasuryContract {
+			if t.Kind == store.TreasuryGuarded && !slices.Contains(kinds, t.Kind) {
+				return store.Treasury{}, false, r.reply(ctx, fmt.Sprintf(
+					"%s isn't voted on: its members sign for each payment, and the network checks its rules. "+
+						"/%s is for a treasury its members vote in. /rules shows how this one works.",
+					treasuryName(t), command))
+			}
+			if !slices.Contains(kinds, t.Kind) {
 				return store.Treasury{}, false, r.reply(ctx, fmt.Sprintf(
 					"%s is an account its signers sign for, and /%s is for a treasury held by a contract. "+
 						"Its rules are its signers and thresholds, which are changed on the network.",
@@ -215,6 +243,7 @@ func (s *Service) refusedOnChain(
 		refusal *api.ContractRefusal
 		token   *api.TokenRefusal
 		said    *api.RefusalError
+		guard   *api.GuardRefusal
 	)
 	if reply, ok := screeningRefusal(err); ok {
 		return true, r.reply(ctx, reply)
@@ -248,6 +277,12 @@ func (s *Service) refusedOnChain(
 				"enough of it, or has no trustline for it. /balance shows what it holds.")
 	case errors.As(err, &refusal):
 		return true, r.reply(ctx, s.refusalText(refusal.Code, treasury, r.member))
+	case errors.As(err, &guard):
+		return true, r.reply(ctx, guardRefusalText(guard.Code, treasury, r.member))
+	case errors.Is(err, api.ErrNoGuardRule):
+		return true, r.reply(ctx, fmt.Sprintf(
+			"%s has no rule that lets one member pay in that asset. /rules shows what it does allow.",
+			treasuryName(treasury)))
 
 	// The network's own refusals, which are nobody's vote and nobody's typo.
 	// Each is said as what it is, because the alternative is "something went
@@ -336,7 +371,8 @@ func (s *Service) refusalText(code treasuryabi.Code, treasury store.Treasury, me
 
 // createTreasury makes a treasury contract for this workspace.
 func (s *Service) createTreasury(ctx context.Context, r *request) error {
-	args, rest := named(r.msg, "name", "voting", "timelock", "quorum", "approval", "recipients")
+	args, rest := named(r.msg, "name", "voting", "timelock", "quorum", "approval", "recipients",
+		"alone", "together", "asset")
 	label := args["name"]
 	if label == "" && len(rest) > 0 {
 		label = rest[0]
@@ -348,7 +384,10 @@ func (s *Service) createTreasury(ctx context.Context, r *request) error {
 				"approver role and a wallet, one vote each. It opens voting for 3 days, needs half of "+
 				"them to vote and 60% of those to agree, and waits a day before anything that passed "+
 				"is carried out. Say otherwise with voting:2d timelock:12h quorum:50 approval:60, and "+
-				"name anyone it should be able to pay from the start with recipients:GABC…,GDEF…")
+				"name anyone it should be able to pay from the start with recipients:GABC…,GDEF…\n\n"+
+				"Or let each member pay small amounts without a vote: /create-treasury ops alone:500 together:2 "+
+				"makes one where anyone may pay up to 500 a day by themselves, and anything more takes two. "+
+				"With recipients: they may pay only those.")
 	}
 	if !labelPattern(label) {
 		return r.reply(ctx, "A treasury's name is a short word: letters, digits and hyphens, starting with a letter.")
@@ -384,26 +423,24 @@ func (s *Service) createTreasury(ctx context.Context, r *request) error {
 		}
 	}
 
-	// Everyone here who may approve and has an address to vote from. Read from
-	// the roles granted by name: a role a platform confers depends on who is
-	// speaking at the moment, and is not something to found a treasury on.
-	everyone, err := s.store.Members(ctx, r.org.ID, 500)
+	if _, ok := args["alone"]; ok {
+		return s.createGuarded(ctx, r, label, args, recipients)
+	}
+	for _, key := range []string{"together", "asset"} {
+		if _, ok := args[key]; ok {
+			return r.reply(ctx, fmt.Sprintf(
+				"%s: goes with alone:, which says what one member may pay without the others. "+
+					"Try: /create-treasury %s alone:500 together:2", key, label))
+		}
+	}
+
+	wallets, without, err := s.signatories(ctx, r)
 	if err != nil {
 		return err
 	}
-	var (
-		voters  []treasuryabi.Member
-		without int
-	)
-	for _, m := range everyone {
-		if !m.Role.AtLeast(chat.RoleApprover) {
-			continue
-		}
-		if !m.Member.HasAddress() {
-			without++
-			continue
-		}
-		voters = append(voters, treasuryabi.Member{Address: m.Member.Address, Weight: 1})
+	voters := make([]treasuryabi.Member, len(wallets))
+	for i, address := range wallets {
+		voters[i] = treasuryabi.Member{Address: address, Weight: 1}
 	}
 	if len(voters) == 0 {
 		return r.reply(ctx,
@@ -616,6 +653,28 @@ func (s *Service) putToVoters(
 
 // payFromContract proposes a payment out of a contract treasury.
 func (s *Service) payFromContract(ctx context.Context, r *request, treasury store.Treasury) error {
+	p, ok, err := s.heldPayment(ctx, r, treasury)
+	if err != nil || !ok {
+		return err
+	}
+	action, err := s.sender.PayAction(p.asset, p.to, p.amount)
+	if err != nil {
+		return err
+	}
+	return s.putToVoters(ctx, r, treasury, action, p.memo)
+}
+
+// asked is a payment as /pay was asked for it.
+type asked struct {
+	amount money.Stroops
+	asset  txnbuild.Asset
+	to     string
+	memo   string
+}
+
+// heldPayment reads /pay for a treasury at a C-address. ok is false when the
+// line could not be read and the person has been told why.
+func (s *Service) heldPayment(ctx context.Context, r *request, treasury store.Treasury) (asked, bool, error) {
 	// The asset is this kind of treasury's to name and no part of the classic
 	// command, so it is taken out of the line before the rest is read: left
 	// in, the last words of a line are a memo, and "asset:XLM" would be one.
@@ -626,35 +685,31 @@ func (s *Service) payFromContract(ctx context.Context, r *request, treasury stor
 	args := payArguments(line)
 	amountText, destination := args["amount"], args["to"]
 	if amountText == "" || destination == "" {
-		return r.reply(ctx, "Try: /pay 250 to GABC…")
+		return asked{}, false, r.reply(ctx, "Try: /pay 250 to GABC…")
 	}
 	amount, err := money.Parse(amountText)
 	if err != nil {
-		return r.reply(ctx, amountRefusal(amountText, "an amount"))
+		return asked{}, false, r.reply(ctx, amountRefusal(amountText, "an amount"))
 	}
 	if amount <= 0 {
-		return r.reply(ctx, "A payment has to be for more than nothing.")
+		return asked{}, false, r.reply(ctx, "A payment has to be for more than nothing.")
 	}
 	if !payable(destination) {
 		saved, found, err := s.savedRecipient(ctx, r, destination)
 		if err != nil {
-			return err
+			return asked{}, false, err
 		}
 		if !found {
-			return r.reply(ctx, "That destination isn't somewhere a payment can go. "+
+			return asked{}, false, r.reply(ctx, "That destination isn't somewhere a payment can go. "+
 				"It needs to be a G… or C… address, or a name you saved with /save.")
 		}
 		destination = saved
 	}
 	asset, err := s.sender.TreasuryAsset(extra["asset"])
 	if handled, failed := s.refusedOnChain(ctx, r, treasury, err); handled || failed != nil {
-		return failed
+		return asked{}, false, failed
 	}
-	action, err := s.sender.PayAction(asset, destination, amount)
-	if err != nil {
-		return err
-	}
-	return s.putToVoters(ctx, r, treasury, action, args["memo"])
+	return asked{amount: amount, asset: asset, to: destination, memo: args["memo"]}, true, nil
 }
 
 // allow proposes adding a recipient, and disallow removing one.
@@ -743,9 +798,13 @@ func (s *Service) voter(ctx context.Context, r *request) error {
 // rules shows a contract treasury's rules, or proposes changing them.
 func (s *Service) rules(ctx context.Context, r *request) error {
 	args, _ := named(r.msg, "quorum", "approval", "voting", "timelock", "limit", "window", "treasury")
-	treasury, ok, err := s.onlyContract(ctx, r, args["treasury"], "rules")
+	treasury, ok, err := s.heldTreasury(ctx, r, args["treasury"], "rules",
+		store.TreasuryContract, store.TreasuryGuarded)
 	if err != nil || !ok {
 		return err
+	}
+	if treasury.Kind == store.TreasuryGuarded {
+		return s.guardedRules(ctx, r, treasury)
 	}
 	state, err := s.sender.ContractTreasuryState(ctx, r.scope, treasury)
 	if handled, failed := s.refusedOnChain(ctx, r, treasury, err); handled || failed != nil {
@@ -1097,7 +1156,8 @@ func (s *Service) deposit(ctx context.Context, r *request) error {
 			"%s is an ordinary account, so it is paid like one: send to\n%s\nfrom any wallet. "+
 				"/balance shows it arrive.", treasuryName(list[0]), list[0].Address))
 	}
-	treasury, ok, err := s.onlyContract(ctx, r, args["treasury"], "deposit")
+	treasury, ok, err := s.heldTreasury(ctx, r, args["treasury"], "deposit",
+		store.TreasuryContract, store.TreasuryGuarded)
 	if err != nil || !ok {
 		return err
 	}
@@ -1119,10 +1179,14 @@ func (s *Service) deposit(ctx context.Context, r *request) error {
 	if handled, failed := s.refusedOnChain(ctx, r, treasury, err); handled || failed != nil {
 		return failed
 	}
+	leaves := "by the voters' decision"
+	if treasury.Kind == store.TreasuryGuarded {
+		leaves = "as its rules allow, which /rules shows"
+	}
 	return s.callLink(ctx, r, prepared,
 		fmt.Sprintf("To move %s from your wallet %s into %s.",
 			amount.Display(), r.member.Address, treasuryName(treasury)),
-		"\n\nOnce it is in, it leaves only by the voters' decision. Anybody can also pay the "+
+		"\n\nOnce it is in, it leaves only "+leaves+". Anybody can also pay the "+
 			"contract's address directly, from any wallet that can send to a contract.")
 }
 
@@ -1133,7 +1197,7 @@ func (s *Service) daoTreasuryCommands() []*command {
 	return []*command{
 		{
 			name:        "create-treasury",
-			description: "Create a treasury its members vote in",
+			description: "Create a treasury its members hold together",
 			options: []chat.Option{
 				{Name: "name", Description: "What to call it", Type: chat.OptString, Required: true},
 				{Name: "voting", Description: "How long voting stays open, e.g. 3d", Type: chat.OptString},
@@ -1141,6 +1205,9 @@ func (s *Service) daoTreasuryCommands() []*command {
 				{Name: "quorum", Description: "Per cent of voting weight that must vote", Type: chat.OptString},
 				{Name: "approval", Description: "Per cent of those voting that must agree", Type: chat.OptString},
 				{Name: "recipients", Description: "Addresses it may pay from the start, comma separated", Type: chat.OptString},
+				{Name: "alone", Description: "What one member may pay in a day without the others", Type: chat.OptString},
+				{Name: "together", Description: "With alone: how many must sign for anything more", Type: chat.OptString},
+				{Name: "asset", Description: "With alone: the asset it is in", Type: chat.OptString},
 			},
 			// Admin, as linking a treasury is. It confers nothing over the
 			// money: the contract that results has no admin at all.

@@ -53,7 +53,9 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: contracts
+          workspaces: |
+            contracts
+            contracts/accounts
 
       - name: Read the pinned stellar CLI version
         id: cli

@@ -430,6 +430,7 @@ func holdAContractTreasury(
 		linkToken(t, chat.ask(gailID, "gail", "/approve 1 treasury:votes"), base, "call"))
 	note("call propose (ada): %s/call#%s", base,
 		linkToken(t, chat.ask(adaID, "ada", "/pay 2 to "+w.recipient+" asset:XLM treasury:votes for the browser"), base, "call"))
+	holdAGuardedTreasury(t, chat, base, w, note)
 }
 
 // fund asks friendbot to create an account for an address that has a key and

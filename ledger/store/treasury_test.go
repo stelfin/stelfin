@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -368,6 +369,27 @@ func TestOrgCarriesItsProposalWindow(t *testing.T) {
 			int64(tn.org.ID), bad); err == nil {
 			t.Errorf("accepted a proposal window of %s", bad)
 		}
+	}
+}
+
+// A guarded treasury is recorded, watched and kept alive as one held by a
+// contract is, and is told apart from one: nothing about it is voted on.
+func TestAGuardedTreasuryIsRecordedAsItsOwnKind(t *testing.T) {
+	s := New(testPool)
+	ctx := context.Background()
+	tn := newTenant(t, s, "guarded-treasury")
+	raw, _ := strkey.Decode(strkey.VersionByteAccountID, keypair.MustRandom().Address())
+	address, _ := strkey.Encode(strkey.VersionByteContract, raw)
+
+	treasury, err := s.AddGuardedTreasury(ctx, tn.org.ID, address, "ops", 0)
+	if err != nil || treasury.Kind != TreasuryGuarded || treasury.Contract != address {
+		t.Fatalf("recorded %+v, %v", treasury, err)
+	}
+	if _, ok, err := s.TrackedAddress(ctx, address); err != nil || !ok {
+		t.Errorf("its address is not watched: %v (found %v)", err, ok)
+	}
+	if addresses, err := s.ContractTreasuryAddresses(ctx); err != nil || !slices.Contains(addresses, address) {
+		t.Errorf("it is not among the contracts kept alive: %v", err)
 	}
 }
 

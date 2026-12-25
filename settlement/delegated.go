@@ -68,6 +68,10 @@ type DelegatedRequest struct {
 	RuleSigners []string
 	// Members are the G-addresses that are going to sign.
 	Members []string
+	// Source is the member sending the transaction, when one of Members is.
+	// Their signature on the transaction covers their approval, so they have
+	// no entry of their own to sign. Empty when somebody else sends it.
+	Source string
 	// Nonce is used by every entry. Nonces are per address, so the entries do
 	// not collide with each other.
 	Nonce int64
@@ -88,7 +92,8 @@ type MemberAuth struct {
 // DelegatedAuth is the authorisation for one call, being collected.
 type DelegatedAuth struct {
 	// Entries holds the account's entry first, then one per member in the order
-	// of Members, then any entry the source account authorises.
+	// of Members, then any entry the source account authorises. A member who
+	// sends the transaction is the last of these and not in Members.
 	Entries []xdr.SorobanAuthorizationEntry
 	Members []MemberAuth
 }
@@ -199,6 +204,15 @@ func (c *Client) BuildDelegatedAuth(req DelegatedRequest) (*DelegatedAuth, error
 					Args:            []xdr.ScVal{digestPreimage},
 				},
 			},
+		}
+		if req.Members[i] == req.Source {
+			others = append(others, xdr.SorobanAuthorizationEntry{
+				Credentials: xdr.SorobanCredentials{
+					Type: xdr.SorobanCredentialsTypeSorobanCredentialsSourceAccount,
+				},
+				RootInvocation: invocation,
+			})
+			continue
 		}
 		signed, err := c.authHash(req.Nonce, req.ExpirationLedger, invocation)
 		if err != nil {

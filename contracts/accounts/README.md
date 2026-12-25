@@ -1,32 +1,41 @@
-# Smart-account treasury (spike)
+# The guarded treasury
 
-**This is a spike. It is not deployed, it has no entry in `../deployments.json` or
-`../registry.go`, and nothing in stelfin calls it.** It exists to answer one question
-before the build starts: can a treasury be a smart account built from OpenZeppelin
+A treasury held by a smart account built from OpenZeppelin
 [`stellar-accounts` 0.8.0](https://github.com/OpenZeppelin/stellar-contracts/tree/v0.8.0/packages/accounts),
-with the members as `Delegated` signers using the wallets they already have? The
-mapping from stelfin's approval policy onto its rules is written down in
-`docs/architecture.md`, under "On chain, for a smart-account treasury (proposed)".
+with the members as `Delegated` signers using the wallets they already have. What one
+member may pay alone, in which asset, how much of it in a day and to whom, are rules
+in the account, which the network checks on every payment.
+
+It is on testnet, pinned in `../deployments.json`, and is what the bot creates for
+`/create-treasury ops alone:500 together:2`. **It has not been audited.** Which parts
+of stelfin's approval policy it covers, and which it does not, is in
+`docs/architecture.md`, under "On chain, for a smart-account treasury".
 
 `dao_treasury` is not touched, and it keeps no approval policy.
 
 ## What is here
 
-- `treasury-account/`: the account. Its constructor takes the members, a threshold
-  and a deployed `threshold-policy`. It writes one `Default` rule with the members as
-  `Delegated` signers and the policy attached. `__check_auth` is OpenZeppelin's
+- `treasury-account/`: the account. Its constructor takes the members, a threshold,
+  the addresses of the three policies below, and a list of pay rules. It writes one
+  `Default` rule with the members as `Delegated` signers, which needs the threshold,
+  and one narrower rule for each pay rule: one asset, fewer signatures, a limit over a
+  window, and a payee list if there is one. All of it happens in the transaction that
+  creates the account, so whoever sends that has no say in it afterwards. `__check_auth` is OpenZeppelin's
   `do_check_auth`, and the rule-management functions are OpenZeppelin's defaults, so
   each of them needs the account's own authorisation, and therefore the threshold.
   It has no `execute` entry point and no upgrade path yet.
 - `threshold-policy/`: OpenZeppelin's `simple_threshold` policy as a contract, the
   same as `examples/multisig-smart-account/threshold-policy` at v0.8.0. One deployment
   serves every treasury, because its state is keyed by account and by rule.
+- `spending-policy/`: OpenZeppelin's `spending_limit` policy as a contract, shared in
+  the same way. The limit is the rule's, so it is one amount for all the members
+  together, over a rolling window.
 - `payee-policy/`: a payee list, stelfin's own and not OpenZeppelin's. A
   `CallContract(token)` rule it is attached to can `transfer` that token to the
   listed payees and do nothing else. It holds up to 200 payees per account and rule,
   and only the account can change its list. It does not count signers, so it goes
   beside `threshold-policy` on the same rule, and it does not bind the `Default`
-  rule. `treasury-account` does not attach it. Its limits and measured cost are in the
+  rule. `treasury-account` attaches it to a pay rule that has a list. Its limits and measured cost are in the
   documentation at the top of `src/lib.rs`.
 
 ## Why a workspace of its own
@@ -36,15 +45,16 @@ mapping from stelfin's approval policy onto its rules is written down in
 `connector_registry` stay reproducible.
 
 Moving that workspace to 28 would change both hashes, and so need a maintainer upload
-of two deployed contracts, for the sake of a contract that is still a spike. A
-separate workspace keeps them byte for byte as they are. It has its own lock file and
-the same exact pin, `soroban-sdk = "=28.0.0"`. When the smart account is agreed, the
-two workspaces can be merged on whichever SDK the deployed contracts move to next.
+of two deployed contracts that have not changed. A separate workspace keeps them byte
+for byte as they are. It has its own lock file and the same exact pin,
+`soroban-sdk = "=28.0.0"`. The two workspaces can be merged on whichever SDK the
+deployed contracts move to next.
 
 ## Running it
 
     cargo test --manifest-path contracts/accounts/Cargo.toml    # part of make test-contracts
     make build-accounts                                           # stellar contract build
+    make demo-treasury                                            # create one on testnet and try to break it
 
 Since `soroban-sdk` 28, a plain `cargo build --target wasm32v1-none` is not enough for
 a release WASM. Use `stellar contract build` (`stellar-cli` 25.2.0 or later).

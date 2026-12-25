@@ -273,6 +273,83 @@ test("a deposit goes from you to this treasury, or it is not a deposit", () => {
   );
 });
 
+// What a payment from a treasury held by a smart account carries: the
+// treasury's authority for the transfer, and the member's for the treasury's
+// check of it. Each part can be swapped for something it should not be.
+function guardedPayment(change = {}) {
+  const from = change.from || TREASURY;
+  const token = change.token || XLM;
+  const args = change.args || [addr(from), addr(PAYEE), i128(120000000n)];
+  const covers = (contract, name, values, under = []) =>
+    new xdr.SorobanAuthorizedInvocation({
+      function: xdr.SorobanAuthorizedFunction.sorobanAuthorizedFunctionTypeContractFn(
+        new xdr.InvokeContractArgs({ contractAddress: new Address(contract).toScAddress(), functionName: name, args: values })
+      ),
+      subInvocations: under,
+    });
+  const by = (who, rootInvocation) =>
+    new xdr.SorobanAuthorizationEntry({
+      credentials: who
+        ? xdr.SorobanCredentials.sorobanCredentialsAddress(
+            new xdr.SorobanAddressCredentials({
+              address: new Address(who).toScAddress(),
+              nonce: xdr.Int64.fromString("1"),
+              signatureExpirationLedger: 100,
+              signature: xdr.ScVal.scvVoid(),
+            })
+          )
+        : xdr.SorobanCredentials.sorobanCredentialsSourceAccount(),
+      rootInvocation,
+    });
+  const check = covers(TREASURY, "__check_auth", [memo()]);
+  const auth = (change.auth || ((x) => x))(
+    [by(from, covers(token, "transfer", args)), by(null, check)],
+    { by, covers, check, args }
+  );
+  const account = new StellarSdk.Account(me.publicKey(), "1");
+  const envelopeXDR = new StellarSdk.TransactionBuilder(account, { fee: "100", networkPassphrase: NETWORK })
+    .addOperation(invoke(token, "transfer", args, auth))
+    .setTimeout(600)
+    .build()
+    .toXDR();
+  return read(describe.describeTx(envelopeXDR, NETWORK), { approvals: treasury.approvals(envelopeXDR, NETWORK) });
+}
+
+test("a payment a treasury's rules let one member make is read as that", () => {
+  const pay = guardedPayment();
+  assert.strictEqual(pay.kind, "pay");
+  assert.deepStrictEqual(rows(pay), { Pay: "12.00 XLM", Token: XLM, To: PAYEE });
+  assert.match(pay.what, /on your signature alone/);
+});
+
+test("a payment from a treasury that asks a member for anything more is refused", () => {
+  const mine = [addr(me.publicKey()), addr(ELSEWHERE), i128(5n)];
+  const refused = (change, pattern) => assert.throws(() => guardedPayment(change), pattern);
+
+  // The member's own money, authorised under the treasury's check or instead of it.
+  refused({ auth: ([a], { by, covers }) => [a, by(null, covers(XLM, "transfer", mine))] }, /more than this payment/);
+  refused(
+    { auth: ([a], { by, covers }) => [a, by(null, covers(TREASURY, "__check_auth", [memo()], [covers(XLM, "transfer", mine)]))] },
+    /more than this payment/
+  );
+  refused({ auth: ([a, b], { by, covers }) => [a, b, by(null, covers(XLM, "transfer", mine))] }, /and this is not/);
+  refused({ auth: ([a], { by, covers }) => [a, by(null, covers(ELSEWHERE, "__check_auth", [memo()]))] }, /more than this payment/);
+  // Somebody else in the member's place, or in the treasury's.
+  refused({ auth: ([a], { by, check }) => [a, by(someoneElse.publicKey(), check)] }, /more than this payment/);
+  refused({ auth: ([, b], { by, covers, args }) => [by(ELSEWHERE, covers(XLM, "transfer", args)), b] }, /not this payment/);
+  // The treasury authorising some other transfer than the one made.
+  refused(
+    { auth: ([, b], { by, covers }) => [by(TREASURY, covers(XLM, "transfer", [addr(TREASURY), addr(ELSEWHERE), i128(1n)])), b] },
+    /not this payment/
+  );
+  refused({ auth: ([a]) => [a] }, /and this is not/);
+  refused({ args: [addr(TREASURY), addr(PAYEE), i128(0n)] }, /pays nothing/);
+  // A token this page cannot name could be a contract that does anything.
+  refused({ token: ELSEWHERE }, /does not know/);
+  // And somebody else's treasury is not this one.
+  refused({ from: ELSEWHERE }, /more than your own authority|somebody other than you/);
+});
+
 test("an authorisation in anybody else's name is refused", () => {
   const args = [addr(me.publicKey()), u32(3), xdr.ScVal.scvBool(true)];
   const invocation = new xdr.SorobanAuthorizedInvocation({
