@@ -1,0 +1,62 @@
+{
+  "network": "testnet",
+  "at": "2026-12-25T14:42:53Z",
+  "asked": "/create-treasury ops alone:20 together:2 asset:XLM recipients:GA2GIXFEFSR2VEKIHBP45UIBSZFTSGIPCOL7DUC24AOB2P2OYFUKX654",
+  "treasury": "CAOGA5OJVF6NSY2AIQGHMEAZK63URPU7VNOVCREVOCMX4JT7CJ235J72",
+  "rules": "ops is created, at\nCAOGA5OJVF6NSY2AIQGHMEAZK63URPU7VNOVCREVOCMX4JT7CJ235J72\n\nSigners: 2\n· GAY7Z2VDFRJW64FTTXRHKRJLHQXDTK3R63KE3QOCYQ7NYEMZSP23DI3U\n· GBT3G7VRFIHSE23SNSKWNT6D6ZANSAXZNU2P5HTYCNU3WIU2LLFCSPYO\n\nAny one of them alone may pay up to 20.00 XLM in all, over about a day, and only to:\n· GA2GIXFEFSR2VEKIHBP45UIBSZFTSGIPCOL7DUC24AOB2P2OYFUKX654\nLeft of that now: 20.00 XLM.\n\nAnything else, a change to these rules included, takes 2 of them signing together.\n\nThe network checks every payment against these rules. stelfin is not one of the signers, so it cannot pay anything out by itself, or change a rule. /deposit puts money in.",
+  "steps": [
+    {
+      "what": "Ada puts 60 XLM in",
+      "outcome": "paid",
+      "tx": "341c00f0b35b076db150dac0b29227885325fa563564ea5d2f98ba7577c05019",
+      "ledger": 6437212
+    },
+    {
+      "what": "Ada alone pays 12 XLM to the listed payee",
+      "outcome": "paid",
+      "tx": "664d195bed5038492e1c6b74364ac66f9ad036ff2497b32a597cd4ae5b21f1b1",
+      "ledger": 6437214
+    },
+    {
+      "what": "stelfin's own server key signs a payment to itself",
+      "outcome": "refused",
+      "tx": "88ae7434879878d9afbc6a34a55c079f153b3196028ac1e3efe923a53f27f94c",
+      "ledger": 6437217,
+      "code": "3016"
+    },
+    {
+      "what": "stelfin's own server says Ada signed, and she did not",
+      "outcome": "refused",
+      "tx": "6db8ab23e1a25ef071326539c7fe43689994a80016c761a76d96570d0828655b",
+      "ledger": 6437218,
+      "code": "0"
+    },
+    {
+      "what": "Ada alone pays a stranger",
+      "outcome": "refused",
+      "tx": "97efbb9e84cb5513dc2ca58795cb094b1530b357f6ab0f60212e316cdb339db3",
+      "ledger": 6437219,
+      "code": "4005"
+    },
+    {
+      "what": "Ada alone pays the listed payee more than is left of the day's limit",
+      "outcome": "refused",
+      "tx": "ebb536e1bc451bb1746fe00a6f51d2771824b0e146513d6bc57b0f20a91ac637",
+      "ledger": 6437220,
+      "code": "3221"
+    },
+    {
+      "what": "Ada alone removes the rule",
+      "outcome": "refused",
+      "tx": "075830b700514bd9e75e88549d2a1c3a8a20ae95249d8e7f19de5b9dc900fa60",
+      "ledger": 6437221,
+      "code": "3202"
+    },
+    {
+      "what": "Ada and Ben together pay the stranger 5 XLM",
+      "outcome": "paid",
+      "tx": "3a132ab0ead4d12c00d89778a8d6b68ddaecbc242b79affe4aea60ce8777428c",
+      "ledger": 6437222
+    }
+  ]
+}
