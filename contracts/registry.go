@@ -71,7 +71,7 @@ type contractEntry struct {
 	// Workspace is the Cargo workspace the package is in, relative to this
 	// directory. Empty for this directory's own.
 	Workspace string                `json:"workspace,omitempty"`
-	Networks map[string]Deployment `json:"networks"`
+	Networks  map[string]Deployment `json:"networks"`
 }
 
 type manifest struct {
