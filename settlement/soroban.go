@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/stellar/go-stellar-sdk/clients/rpcclient"
@@ -138,6 +139,8 @@ type Simulation struct {
 	// ReturnValue is what the function returned, as XDR. Empty for a call that
 	// returns void.
 	ReturnValue string
+	// LatestLedger is the ledger the call was simulated against.
+	LatestLedger uint32
 }
 
 // Simulate runs a contract call against current ledger state without submitting
@@ -166,7 +169,7 @@ func (c *Client) Simulate(ctx context.Context, tx *txnbuild.Transaction) (*Simul
 		return nil, fmt.Errorf("settlement: simulate: %w", err)
 	}
 	if resp.Error != "" {
-		return nil, fmt.Errorf("%w: %s", ErrSimulationFailed, resp.Error)
+		return nil, fmt.Errorf("%w: %s%s", ErrSimulationFailed, resp.Error, accountRefusal(resp))
 	}
 
 	// Archived state. Restoring it is a separate transaction with its own cost
@@ -188,7 +191,9 @@ func (c *Client) Simulate(ctx context.Context, tx *txnbuild.Transaction) (*Simul
 		return nil, errors.New("settlement: simulation returned no transaction data")
 	}
 
-	out := &Simulation{TransactionData: resp.TransactionDataXDR, MinResourceFee: fee}
+	out := &Simulation{
+		TransactionData: resp.TransactionDataXDR, MinResourceFee: fee, LatestLedger: resp.LatestLedger,
+	}
 	if len(resp.Results) > 0 {
 		if auth := resp.Results[0].AuthXDR; auth != nil {
 			out.Auth = *auth
@@ -605,4 +610,31 @@ func (c *Client) FeeBumpSoroban(
 		return nil, errors.New("settlement: the fee-bump did not come back as one")
 	}
 	return out, nil
+}
+
+// accountRefusal is the code a smart account refused to authorise a call with,
+// as the host renders one, or nothing.
+//
+// A contract's error comes back as itself when the contract was called, and
+// ContractErrorCode reads it from the message. When it was asked to authorise
+// something, the host reports only that authorisation failed, and what the
+// account or its policy said is in the diagnostic events. The first is the one
+// nearest the refusal; the rest are it being passed up.
+func accountRefusal(resp protocol.SimulateTransactionResponse) string {
+	if !strings.Contains(resp.Error, "Error(Auth,") || contractErrorPattern.MatchString(resp.Error) {
+		return ""
+	}
+	for _, encoded := range resp.EventsXDR {
+		var event xdr.DiagnosticEvent
+		if err := xdr.SafeUnmarshalBase64(encoded, &event); err != nil || event.Event.Body.V0 == nil {
+			continue
+		}
+		for _, topic := range event.Event.Body.V0.Topics {
+			if topic.Type == xdr.ScValTypeScvError && topic.Error != nil &&
+				topic.Error.Type == xdr.ScErrorTypeSceContract && topic.Error.ContractCode != nil {
+				return fmt.Sprintf(": the account said Error(Contract, #%d)", *topic.Error.ContractCode)
+			}
+		}
+	}
+	return ""
 }

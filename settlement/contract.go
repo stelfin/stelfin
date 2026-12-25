@@ -196,32 +196,38 @@ func ScBool(b bool) xdr.ScVal {
 // its caller, and it is never loaded: a read has no sequence number to get
 // right.
 func (c *Client) Read(ctx context.Context, req CallRequest) (xdr.ScVal, error) {
+	v, _, err := c.ReadAt(ctx, req)
+	return v, err
+}
+
+// ReadAt is Read, and the ledger the answer is about.
+func (c *Client) ReadAt(ctx context.Context, req CallRequest) (xdr.ScVal, uint32, error) {
 	if c.soroban == nil {
-		return xdr.ScVal{}, ErrNoSoroban
+		return xdr.ScVal{}, 0, ErrNoSoroban
 	}
 	invoke, err := invocation(req)
 	if err != nil {
-		return xdr.ScVal{}, err
+		return xdr.ScVal{}, 0, err
 	}
 	built, err := c.buildOn(
 		&txnbuild.SimpleAccount{AccountID: req.Source},
 		BuildRequest{Source: req.Source, Operations: []txnbuild.Operation{invoke}},
 	)
 	if err != nil {
-		return xdr.ScVal{}, err
+		return xdr.ScVal{}, 0, err
 	}
 	sim, err := c.Simulate(ctx, built)
 	if err != nil {
-		return xdr.ScVal{}, err
+		return xdr.ScVal{}, 0, err
 	}
 	if sim.ReturnValue == "" {
-		return xdr.ScVal{Type: xdr.ScValTypeScvVoid}, nil
+		return xdr.ScVal{Type: xdr.ScValTypeScvVoid}, sim.LatestLedger, nil
 	}
 	var out xdr.ScVal
 	if err := xdr.SafeUnmarshalBase64(sim.ReturnValue, &out); err != nil {
-		return xdr.ScVal{}, fmt.Errorf("settlement: decode what %s returned: %w", req.Function, err)
+		return xdr.ScVal{}, 0, fmt.Errorf("settlement: decode what %s returned: %w", req.Function, err)
 	}
-	return out, nil
+	return out, sim.LatestLedger, nil
 }
 
 // invocation checks a call's parts and builds the operation that makes it.
