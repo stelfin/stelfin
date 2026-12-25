@@ -359,6 +359,86 @@
     return f.value;
   }
 
+  const SOURCE = "the transaction's source account";
+
+  // approvals reads what each authorisation in an envelope covers: whose it
+  // is, the call it is for, and how many further calls hang under that one.
+  // describe.js names the authorisers and not this, which is enough when the
+  // only one is the account sending the call. Here a treasury and a member
+  // authorise different things, and the difference is what has to be checked.
+  function approvals(envelope, passphrase) {
+    const tx = StellarSdk.TransactionBuilder.fromXDR(envelope, passphrase);
+    const op = tx.operations[0];
+    if (!op || op.type !== "invokeHostFunction") return [];
+    const hex = (values) => values.map((v) => v.toXDR("hex")).join();
+    const made = op.func.switch().name === "hostFunctionTypeInvokeContract" ? hex(op.func.invokeContract().args()) : null;
+    return (op.auth || []).map((entry) => {
+      const credentials = entry.credentials();
+      const own = credentials.switch().name === "sorobanCredentialsSourceAccount";
+      const root = entry.rootInvocation();
+      const fn = root.function();
+      if (fn.switch().name !== "sorobanAuthorizedFunctionTypeContractFn") {
+        throw new Refused("it authorises something other than a call to a contract");
+      }
+      const call = fn.contractFn();
+      return {
+        who: own ? SOURCE : StellarSdk.Address.fromScAddress(credentials.address().address()).toString(),
+        contract: StellarSdk.Address.fromScAddress(call.contractAddress()).toString(),
+        name: call.functionName().toString(),
+        // How many values it is for, and whether they are the call's own.
+        count: call.args().length,
+        same: hex(call.args()) === made,
+        under: root.subInvocations().length,
+      };
+    });
+  }
+
+  // A payment out of a treasury held by a smart account, or null when this is
+  // not one.
+  //
+  // It is a transfer made by the token, from the treasury, so two authorise
+  // it: the treasury, for this transfer, and the member, for the treasury's
+  // check of it (contracts/accounts/treasury-account, __check_auth). The
+  // member's signature covers whatever is under their entry, so that entry
+  // has to be the check alone, on this treasury, with nothing beneath it.
+  function guardedPayment(op, d, expected, tokens) {
+    if (field(op, "function") !== "transfer" || field(op, "arguments") !== "3") return null;
+    const args = [0, 1, 2].map((i) => parse(field(op, "arg " + i)));
+    if (args[0].type !== "addr" || args[0].value !== expected.treasury) return null;
+
+    const token = field(op, "contract");
+    if (!Object.prototype.hasOwnProperty.call(tokens, token)) {
+      throw new Refused("it pays in a token this page does not know");
+    }
+    const list = expected.approvals || [];
+    if (list.length !== 2 || field(op, "authorizations") !== "2") {
+      throw new Refused("a payment from this treasury is authorised by the treasury and by you, and this is not");
+    }
+    const [account, you] = list;
+    if (account.who !== expected.treasury || account.contract !== token || account.name !== "transfer" ||
+        !account.same || account.under !== 0) {
+      throw new Refused("what the treasury authorises is not this payment");
+    }
+    if (you.who !== SOURCE || you.contract !== expected.treasury || you.name !== "__check_auth" ||
+        you.count !== 1 || you.under !== 0) {
+      throw new Refused("it asks you to authorise more than this payment");
+    }
+    const sum = amount(args[2], "the amount");
+    if (sum <= 0n) throw new Refused("it pays nothing");
+    return {
+      kind: "pay",
+      heading: "Pay from the treasury",
+      what: "It pays out of the treasury now, on your signature alone. The network checks it against the treasury's own rules when it is sent, and refuses it if they do not let one member pay this.",
+      rows: [
+        { label: "Pay", value: tokenAmount(sum, token, tokens) },
+        { label: "Token", value: token, note: tokenName(token, tokens), code: true },
+        { label: "To", value: address(args[1], "the recipient"), code: true },
+      ],
+      treasury: expected.treasury,
+      function: "transfer",
+    };
+  }
+
   // read turns a described envelope into what it asks, or refuses.
   //
   // expected names the treasury this link was issued for and the wallet it was
@@ -378,6 +458,10 @@
     }
     if (d.memo_type !== "none") throw new Refused("it carries a memo, and a call to a treasury has none");
 
+    const tokens = expected.tokens || {};
+    const guarded = guardedPayment(op, d, expected, tokens);
+    if (guarded !== null) return guarded;
+
     // Who is being asked to authorise it. Only the account sending it: an
     // entry in anybody else's name is that somebody's authority, riding along.
     const authorizations = Number(field(op, "authorizations"));
@@ -395,7 +479,6 @@
     const count = Number(field(op, "arguments"));
     const args = [];
     for (let i = 0; i < count; i++) args.push(parse(field(op, "arg " + i)));
-    const tokens = expected.tokens || {};
 
     let out;
     if (contract === expected.treasury) {
@@ -416,7 +499,7 @@
       out = {
         kind: "deposit",
         heading: "Deposit into the treasury",
-        what: "It moves your own money into the treasury. From then on it leaves only by the voters' decision.",
+        what: "It moves your own money into the treasury. From then on it leaves only as the treasury's own rules allow.",
         rows: [
           { label: "Deposit", value: tokenAmount(sum, contract, tokens) },
           { label: "Token", value: contract, note: tokenName(contract, tokens), code: true },
@@ -473,5 +556,5 @@
   // both pages' interpreters, rather than a second that could drift from it.
   const readers = { as, address, whole, amount, struct };
 
-  return { read, parse, tokens, noteCommitment, units, readers, Refused, NOTE_DOMAIN };
+  return { read, approvals, parse, tokens, noteCommitment, units, readers, Refused, NOTE_DOMAIN };
 });

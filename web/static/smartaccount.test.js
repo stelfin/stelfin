@@ -265,8 +265,14 @@ test("remove_policy", () => {
   assert.strictEqual(read(call("remove_policy", [u32(1), u32(0)])).sentence, "Remove policy 0 from rule 1.");
 });
 
-test("the pinned policies are the page's own: none is known until stelfin deploys one", () => {
-  assert.deepStrictEqual(smartaccount.POLICIES, {});
+test("the pinned policies are the ones stelfin deployed, and nobody else's is known", () => {
+  const { contracts } = JSON.parse(
+    fs.readFileSync(path.join(__dirname, "..", "..", "contracts", "deployments.json"), "utf8")
+  );
+  assert.deepStrictEqual(smartaccount.POLICIES, {
+    [contracts.threshold_policy.networks.testnet.instance]: "simple_threshold",
+    [contracts.spending_policy.networks.testnet.instance]: "spending_limit",
+  });
   const d = call("add_policy", [u32(1), addr(SIMPLE), simple(2)]);
   assert.match(smartaccount.read(d, expected).sentence, /a policy this page does not know/);
 });
