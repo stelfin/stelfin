@@ -5,6 +5,7 @@ package e2e
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math/big"
 	"net/http"
@@ -293,7 +294,7 @@ func (b *breaker) build(
 	}
 	var id xdr.ContractId
 	copy(id[:], raw)
-	tx, err := b.client.Build(ctx, settlement.BuildRequest{
+	req := settlement.BuildRequest{
 		Source: sender.Address(), Timeout: 5 * time.Minute,
 		Operations: []txnbuild.Operation{&txnbuild.InvokeHostFunction{HostFunction: xdr.HostFunction{
 			Type: xdr.HostFunctionTypeHostFunctionTypeInvokeContract,
@@ -302,30 +303,40 @@ func (b *breaker) build(
 				FunctionName:    xdr.ScSymbol(a.Function), Args: a.Args,
 			},
 		}}},
-	})
-	if err != nil {
-		b.t.Fatalf("build %s: %v", a.Function, err)
 	}
-	asked, err := b.client.Simulate(ctx, tx)
-	if err != nil {
-		b.t.Fatalf("simulate %s: %v", a.Function, err)
+	// Testnet leaves a read unanswered now and then, and asking again is all it
+	// takes. Nothing has been sent.
+	var tx *txnbuild.Transaction
+	var asked *settlement.Simulation
+	for try := 1; ; try++ {
+		short, cancel := context.WithTimeout(ctx, 15*time.Second)
+		if tx, err = b.client.Build(short, req); err == nil {
+			asked, err = b.client.Simulate(short, tx)
+		}
+		cancel()
+		if err == nil {
+			break
+		}
+		if try == 3 || !errors.Is(err, context.DeadlineExceeded) {
+			b.t.Fatalf("build %s: %v", a.Function, err)
+		}
 	}
 	calls, err := settlement.CallsAsked(asked, b.treasury)
 	if err != nil {
 		b.t.Fatal(err)
 	}
-	req := settlement.DelegatedRequest{
+	delegated := settlement.DelegatedRequest{
 		Simulation: asked, Account: b.treasury, ContextRuleIDs: slices.Repeat([]uint32{a.Rule}, calls), RuleSigners: signers,
 		Members: []string{sender.Address()}, Source: sender.Address(),
 		Nonce: b.nonce, CurrentLedger: asked.LatestLedger, ExpirationLedger: asked.LatestLedger + 100,
 	}
 	if a.Unsigned != "" {
-		req.Members, req.Source = []string{a.Unsigned}, ""
+		delegated.Members, delegated.Source = []string{a.Unsigned}, ""
 	}
 	if a.With != nil {
-		req.Members = append(req.Members, a.With.Address())
+		delegated.Members = append(delegated.Members, a.With.Address())
 	}
-	auth, err := b.client.BuildDelegatedAuth(req)
+	auth, err := b.client.BuildDelegatedAuth(delegated)
 	if err != nil {
 		b.t.Fatalf("authorise %s: %v", a.Function, err)
 	}
