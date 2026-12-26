@@ -25,6 +25,7 @@ struct Setup {
     policy: Address,
     account: Address,
     token: Address,
+    batcher: Address,
     bridge: Address,
     messenger: Address,
     payee: Address,
@@ -45,8 +46,9 @@ impl Setup {
         env.ledger().set_sequence_number(100_000);
         env.mock_all_auths();
         let new = || Address::generate(&env);
-        let (bridge, messenger) = (new(), new());
-        let policy = env.register(BridgePolicy, (bridge.clone(), messenger.clone()));
+        let (batcher, bridge, messenger) = (new(), new(), new());
+        let route = (batcher.clone(), bridge.clone(), messenger.clone());
+        let policy = env.register(BridgePolicy, route);
         let rule = ContextRule {
             id: RULE,
             context_type: ContextRuleType::Default,
@@ -61,6 +63,7 @@ impl Setup {
             policy,
             account: new(),
             token: new(),
+            batcher,
             bridge,
             messenger,
             payee: new(),
@@ -285,6 +288,27 @@ fn nothing_else_passes() {
 }
 
 #[test]
+fn a_batch_passes_and_what_is_in_it_is_still_checked() {
+    let s = Setup::new();
+    let e = &s.env;
+    let batch = |contract: &Address, user: &Address| {
+        let args = (user.clone(), vec![e, s.request(), s.request()]).into_val(e);
+        s.ask(contract, "batch", args, 1)
+    };
+    assert_eq!(batch(&s.batcher, &s.account), 0);
+    assert_eq!(batch(&s.batcher, &Address::generate(e)), 4104);
+    assert_eq!(batch(&s.bridge, &s.account), 4104);
+    assert_eq!(s.ask(&s.batcher, "batch", vec![e], 1), 4104);
+    let bridge = (s.request(),).into_val(e);
+    assert_eq!(s.ask(&s.batcher, "bridge", bridge, 1), 4104);
+    assert_eq!(s.transfer(&s.batcher, 1), 4105, "it is never paid");
+
+    // The calls under a batch are asked about one at a time.
+    assert_eq!(s.burn(|b| b.amount = 300), 0);
+    assert_eq!(s.burn(|b| b.amount = 201), 3221);
+}
+
+#[test]
 fn it_counts_who_signed() {
     let s = Setup::uninstalled();
     let mut params = s.params();
@@ -358,8 +382,8 @@ fn what_a_rule_allows_can_be_read() {
     assert_eq!((reach.threshold, reach.token), (1, s.token.clone()));
     let route = s.client().get_route();
     assert_eq!(
-        (route.bridge, route.messenger),
-        (s.bridge.clone(), s.messenger.clone())
+        (route.batcher, route.bridge, route.messenger),
+        (s.batcher.clone(), s.bridge.clone(), s.messenger.clone())
     );
 }
 
@@ -381,6 +405,11 @@ fn only_the_account_can_use_or_change_its_rule() {
         ),
         s.ask_errs(&s.token, "approve", approve),
         s.ask_errs(&s.bridge, "bridge", (s.request(),).into_val(e)),
+        s.ask_errs(
+            &s.batcher,
+            "batch",
+            (s.account.clone(), vec![e, s.request()]).into_val(e),
+        ),
     ] {
         assert!(refused);
     }

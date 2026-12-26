@@ -28,6 +28,13 @@
 //! in full. The messenger burns only what the account authorises it to, so an
 //! allowance to it moves nothing by itself.
 //!
+//! Several can be made at once, on one signature, through Xebra's
+//! `XebraBatchRouter`: `batcher.batch(account, requests)`. The router calls the
+//! bridge once for each and holds nothing. The account authorises the batch and
+//! then every call in the table for every payment in it, so each payment is
+//! checked and counted as if it had been made alone, and one that is refused
+//! undoes them all.
+//!
 //! # What it does not do
 //!
 //! - **It does not know what a fee should be.** Members the rule trusts could
@@ -50,7 +57,7 @@
 //! Lists are kept per smart account and per rule, so one deployment serves every
 //! treasury. They do not change: a treasury that wants other ones removes the
 //! rule and adds another, which takes its threshold. The bridge and the
-//! messenger are fixed when this is deployed. There is no administrator and no
+//! messenger are fixed when this is deployed, and so is the batcher. There is no administrator and no
 //! upgrade.
 
 use soroban_sdk::{
@@ -97,7 +104,7 @@ pub enum BridgePolicyError {
     AlreadyInstalled = 4102,
     /// Only a `Default` rule can carry it, with no other policy.
     OnlyItsOwnRule = 4103,
-    /// The call is not one of the five this allows.
+    /// The call is not one of the kinds this allows.
     NotAllowed = 4104,
     /// The payment is to somebody who is not listed.
     NotListed = 4105,
@@ -159,10 +166,12 @@ pub struct BridgeRequest {
     pub deadline: u64,
 }
 
-/// The two contracts a payment to another chain goes through.
+/// The contracts payments to other chains go through.
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Route {
+    /// Calls the bridge once for each payment of several.
+    pub batcher: Address,
     pub bridge: Address,
     pub messenger: Address,
 }
@@ -268,6 +277,12 @@ impl Policy for BridgePolicy {
                 listed(request.destination_domain, request.mint_recipient),
                 BridgePolicyError::NotListed,
             );
+        } else if called(&route.batcher, symbol_short!("batch"), 2) {
+            // Moves nothing. The bridge is called under this for each payment,
+            // and each of those calls comes here on its own.
+            smart_account.require_auth();
+            let user: Address = argument(e, args, 0);
+            refuse_unless(user == smart_account, BridgePolicyError::NotAllowed);
         } else if called(
             &route.messenger,
             Symbol::new(e, "deposit_for_burn_with_hook"),
@@ -391,14 +406,18 @@ impl Policy for BridgePolicy {
 
 #[contractimpl]
 impl BridgePolicy {
-    /// Fixes the bridge, and the Circle contract it burns through.
-    pub fn __constructor(e: &Env, bridge: Address, messenger: Address) {
-        e.storage()
-            .instance()
-            .set(&Key::Route, &Route { bridge, messenger });
+    /// Fixes the bridge, the Circle contract it burns through, and the
+    /// contract that makes several payments at once.
+    pub fn __constructor(e: &Env, batcher: Address, bridge: Address, messenger: Address) {
+        let route = Route {
+            batcher,
+            bridge,
+            messenger,
+        };
+        e.storage().instance().set(&Key::Route, &route);
     }
 
-    /// The contracts a payment to another chain goes through.
+    /// The contracts payments to other chains go through.
     pub fn get_route(e: &Env) -> Route {
         route(e)
     }

@@ -53,11 +53,12 @@
       "workspace": "accounts",
       "networks": {
         "testnet": {
-          "wasm_hash": "3c17d7e8b95f7f823440d92487c2c8528e204dbd58e7ed35f71530a5d34edd1c",
-          "upload_tx": "03edb21872f267deaeb3ae3a59e60f079c728121f17a993e36ae106a752be3cc",
+          "wasm_hash": "4841a5a1c589dbf9795e8a5c6ebb53fc35885f22fc9a131c6b2c43a86b09bce8",
+          "upload_tx": "c7e65321b7d98b4979c51e8c37eaf7c0038343586522b6e41007d0a1e9638124",
           "uploaded_at": "2026-12-26",
-          "instance": "CDCXF6JHVB54IGGQN2RODUJY57UH57XLG7QTBCKW4SJK3WDW7ANNPO2V",
+          "instance": "CDLMYAKK6ZCKYG2C3QVZTXPAQHMM4WUQ2W4LWPQ6Q6J65YL5ALXON2UE",
           "constructor": {
+            "batcher": "CC7ZLBD534WFN7RZRWAAIA6SR5JYX26IANGWQIEPITCTRJPB3P3FYIS5",
             "bridge": "CBKBCGWRTE2LGLSJZV33GVAX5GI3ESSZLUCIZL2UTPCTWFIERJIXIFFG",
             "messenger": "CDNG7HXAPBWICI2E3AUBP3YZWZELJLYSB6F5CC7WLDTLTHVM74SLRTHP"
           }

@@ -173,16 +173,20 @@ func AsReach(v xdr.ScVal) (Reach, error) {
 	return out, nil
 }
 
-// Route is the two contracts a payment to another chain goes through.
-type Route struct{ Bridge, Messenger string }
+// Route is the contracts payments to other chains go through. Batcher is for
+// several at once.
+type Route struct{ Batcher, Bridge, Messenger string }
 
 // AsRoute reads what bridge-policy's get_route returns.
 func AsRoute(v xdr.ScVal) (Route, error) {
-	f, err := abi.Fields(v, "bridge", "messenger")
+	f, err := abi.Fields(v, "batcher", "bridge", "messenger")
 	if err != nil {
 		return Route{}, err
 	}
 	var out Route
+	if out.Batcher, err = abi.AsAddress(f["batcher"]); err != nil {
+		return Route{}, err
+	}
 	if out.Bridge, err = abi.AsAddress(f["bridge"]); err != nil {
 		return Route{}, err
 	}

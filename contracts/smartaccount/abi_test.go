@@ -91,6 +91,14 @@ func TestACompiledPolicyIsEncodedAsTheContractEncodesIt(t *testing.T) {
 		!slices.Equal(reach.Recipients, []Recipient{abroad}) {
 		t.Errorf("read the reach as %+v, %v", reach, err)
 	}
+	route, err := AsRoute(want["route"])
+	if err != nil || route != (Route{
+		Batcher:   "CC7ZLBD534WFN7RZRWAAIA6SR5JYX26IANGWQIEPITCTRJPB3P3FYIS5",
+		Bridge:    "CBKBCGWRTE2LGLSJZV33GVAX5GI3ESSZLUCIZL2UTPCTWFIERJIXIFFG",
+		Messenger: "CDNG7HXAPBWICI2E3AUBP3YZWZELJLYSB6F5CC7WLDTLTHVM74SLRTHP",
+	}) {
+		t.Errorf("read the route as %+v, %v", route, err)
+	}
 
 	for name, rules := range map[string][]Rule{
 		"rule_beyond": beyond,

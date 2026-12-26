@@ -119,6 +119,26 @@ impl Bridge {
     }
 }
 
+/// Stands in for XebraBatchRouter: one signature over all of them, then the
+/// bridge once for each.
+#[contract]
+struct Batcher;
+
+#[contractimpl]
+impl Batcher {
+    pub fn __constructor(e: Env, bridge: Address) {
+        e.storage().instance().set(&0, &bridge);
+    }
+
+    pub fn batch(e: Env, user: Address, reqs: Vec<BridgeRequest>) {
+        user.require_auth();
+        let bridge: Address = e.storage().instance().get(&0).unwrap();
+        for req in reqs.iter() {
+            BridgeClient::new(&e, &bridge).bridge(&req);
+        }
+    }
+}
+
 fn forward_hook(e: &Env) -> Bytes {
     let mut hook = [0; 32];
     hook[..12].copy_from_slice(b"cctp-forward");
@@ -139,6 +159,7 @@ struct Treasury {
     members: std::vec::Vec<Address>,
     policy: Address,
     policies: Policies,
+    batcher: Address,
     bridge: Address,
     token: Address,
     /// Nothing may be authorised twice under one nonce.
@@ -237,8 +258,9 @@ impl Treasury {
             .address();
         let messenger = env.register(Messenger, ());
         let bridge = env.register(Bridge, (token.clone(), messenger.clone()));
+        let batcher = env.register(Batcher, (bridge.clone(),));
         let policies = Policies {
-            bridge: env.register(BridgePolicy, (bridge.clone(), messenger)),
+            bridge: env.register(BridgePolicy, (batcher.clone(), bridge.clone(), messenger)),
             payees: env.register(PayeePolicy, ()),
             spending: env.register(SpendingPolicy, ()),
             threshold: policy.clone(),
@@ -262,6 +284,7 @@ impl Treasury {
             members,
             policy,
             policies,
+            batcher,
             bridge,
             token,
             nonce: std::cell::Cell::new(0),
@@ -340,6 +363,43 @@ impl Treasury {
     /// Tries to send `amount` through the bridge under the pay rule, on one
     /// member's approval.
     fn send_abroad(&self, domain: u32, to: &BytesN<32>, amount: i128) -> bool {
+        let (request, root) = self.abroad(domain, to, amount);
+        let one = &self.members[0];
+        self.authorise_under(PAY_RULE, root, &[one], &[one]);
+        BridgeClient::new(&self.env, &self.bridge)
+            .try_bridge(&request)
+            .is_ok()
+    }
+
+    /// The same for several payments at once, through the batcher.
+    fn send_all_abroad(&self, payments: &[(u32, &BytesN<32>, i128)]) -> bool {
+        let e = &self.env;
+        let made = payments.iter().map(|(d, to, n)| self.abroad(*d, to, *n));
+        let (requests, calls): (std::vec::Vec<_>, std::vec::Vec<_>) = made.unzip();
+        let requests = Vec::from_slice(e, &requests);
+        let mut root = call(
+            &self.batcher,
+            "batch",
+            std::vec![
+                to_scval(e, self.account.clone()),
+                to_scval(e, requests.clone())
+            ],
+        );
+        root.sub_invocations = calls.try_into().unwrap();
+        let one = &self.members[0];
+        self.authorise_under(PAY_RULE, root, &[one], &[one]);
+        BatcherClient::new(e, &self.batcher)
+            .try_batch(&self.account, &requests)
+            .is_ok()
+    }
+
+    /// A payment through the bridge, and what the account authorises for it.
+    fn abroad(
+        &self,
+        domain: u32,
+        to: &BytesN<32>,
+        amount: i128,
+    ) -> (BridgeRequest, SorobanAuthorizedInvocation) {
         let e = &self.env;
         let (me, net) = (&self.account, amount - 3);
         let none = BytesN::from_array(e, &[0; 32]);
@@ -403,11 +463,7 @@ impl Treasury {
         ]
         .try_into()
         .unwrap();
-        let one = &self.members[0];
-        self.authorise_under(PAY_RULE, root, &[one], &[one]);
-        BridgeClient::new(e, &self.bridge)
-            .try_bridge(&request)
-            .is_ok()
+        (request, root)
     }
 
     /// Tries to move `amount` of the token out of the treasury to `to`, with
@@ -751,6 +807,32 @@ fn a_listed_recipient_on_another_chain_is_paid_by_one_member() {
     assert_eq!(t.balance(&payee), 200);
 }
 
+#[test]
+fn a_batch_to_other_chains_is_paid_whole_or_not_at_all() {
+    let env = network();
+    let payee = Address::generate(&env);
+    let friend = BytesN::from_array(&env, &[7; 32]);
+    let stranger = BytesN::from_array(&env, &[8; 32]);
+    let t = abroad(&payee, &friend, env);
+
+    assert!(!t.send_all_abroad(&[(6, &friend, 100), (6, &stranger, 10)]));
+    assert!(!t.send_all_abroad(&[(6, &friend, 100), (26, &friend, 10)]));
+    assert!(
+        !t.send_all_abroad(&[(6, &friend, 300), (6, &friend, 201)]),
+        "each is within the limit, and the two are not"
+    );
+    assert_eq!(t.balance(&t.account), 1_000);
+
+    assert!(t.send_all_abroad(&[(6, &friend, 300), (6, &friend, 150)]));
+    assert_eq!(t.balance(&t.account), 550);
+    assert_eq!(t.balance(&t.bridge), 6);
+    assert!(
+        !t.send_abroad(6, &friend, 51),
+        "what was refused counted for nothing, and this did"
+    );
+    assert!(t.send_abroad(6, &friend, 50));
+}
+
 /// The rule matches every call, so what keeps one member from rewriting the
 /// treasury with it is the policy, and what keeps them from it when the policy
 /// is gone is that a rule with none needs all of its signers.
@@ -870,12 +952,19 @@ fn the_encoding_is_the_one_stelfin_uses() {
         cached_total_spent: 17,
     };
 
+    let route = bridge_policy::Route {
+        batcher: a("CC7ZLBD534WFN7RZRWAAIA6SR5JYX26IANGWQIEPITCTRJPB3P3FYIS5"),
+        bridge: a("CBKBCGWRTE2LGLSJZV33GVAX5GI3ESSZLUCIZL2UTPCTWFIERJIXIFFG"),
+        messenger: a("CDNG7HXAPBWICI2E3AUBP3YZWZELJLYSB6F5CC7WLDTLTHVM74SLRTHP"),
+    };
+
     let values = [
         ("policies", to_scval(&env, policies)),
         ("rule_open", to_scval(&env, open)),
         ("rule_listed", to_scval(&env, listed)),
         ("rule_beyond", to_scval(&env, beyond)),
         ("reach", to_scval(&env, reach)),
+        ("route", to_scval(&env, route)),
         ("context_rule", to_scval(&env, rule)),
         ("context_rule_default", to_scval(&env, everything)),
         ("spending_limit_data", to_scval(&env, spent)),
@@ -912,7 +1001,7 @@ fn report() {
             (0..members).map(|_| env.register(Wallet, ())).collect();
         let nowhere = Address::generate(&env);
         let policies = Policies {
-            bridge: env.register(BridgePolicy, (nowhere.clone(), nowhere)),
+            bridge: env.register(BridgePolicy, (nowhere.clone(), nowhere.clone(), nowhere)),
             payees: env.register(PayeePolicy, ()),
             spending: env.register(SpendingPolicy, ()),
             threshold: env.register(ThresholdPolicy, ()),
