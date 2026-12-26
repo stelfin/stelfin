@@ -150,5 +150,12 @@ func FuzzChallengeReaderNeverPanics(f *testing.F) {
 				}
 			}
 		}
+
+		storedFound, err := VerifyStoredStatement(envelope, passphrase, c.ServerAccount(), "a statement", 1, signers)
+		if err == nil {
+			if !carriesSignatureOf(envelope, c.ServerAccount(), passphrase) || len(storedFound) == 0 {
+				t.Fatal("VerifyStoredStatement accepted an unsigned statement")
+			}
+		}
 	})
 }
