@@ -1,55 +1,125 @@
 {
   "network": "testnet",
-  "at": "2026-12-26T12:56:49Z",
-  "asked": "/create-treasury ops alone:12 together:2 recipients:GAAZR2THMIZIYJ3VWKNTNE4745ZD2GT4FPJSUKTPJUII3LFQSNGHRCHC,base:0x4e6c2359c4a0df62ed5dc91b74cf34bb1f555450",
-  "treasury": "CCXN4T33MGKTNBC5C2VUI2WHZQLKXM3XBWKOJ5X2XOSILNNBO4AYRVU5",
-  "rules": "ops is created, at\nCCXN4T33MGKTNBC5C2VUI2WHZQLKXM3XBWKOJ5X2XOSILNNBO4AYRVU5\n\nSigners: 2\n· GBZM75HFIEIF32TW2QYXGO7V754H6UET3M4AZDKZQHBE5H733ISUTAMH\n· GCEIPQFZQR2N3FRV4LSHKMA4CQYJWXUPHLVP4PW3XTEURCIF7RWKCRUU\n\nAny one of them alone may pay up to 12.00 USDC in all, over about a day, and only to:\n· GAAZR2THMIZIYJ3VWKNTNE4745ZD2GT4FPJSUKTPJUII3LFQSNGHRCHC\n· base:0x4e6c2359c4a0df62ed5dc91b74cf34bb1f555450 (on Base)\nLeft of that now: 12.00 USDC.\n\nAnything else, a change to these rules included, takes 2 of them signing together.\n\nThe network checks every payment against these rules. stelfin is not one of the signers, so it cannot pay anything out by itself, or change a rule. /deposit puts money in.",
+  "at": "2026-12-26T13:51:32Z",
+  "asked": "/create-treasury ops alone:20 together:2 also:XLM=20,VOUCHER:GAYJ5ZNZESFFSBJCYRF6SMJPXOY54BJAJG5N2B3EX5T4SOSYD6YFLFFE=5 recipients:GBVB446OBAPDTHHFSZTTHGZWEW56UYPIZUW427FSKF3J5IXPL6JPBPTR,base:0xf794266e743e8e4581f1aa86a369ad981027cf30,arc:0x5df374ac13ef31470f8f2d35ec5137cfdccccdf9,avalanche:0x1c7d69e69721ce7ec10245a742b701218827000b,optimism:0x05512de24dd7512aa359978b6fe74a68b49fd81c,polygon:0x202b9c9d688d324b3d6824e6a714b18058c6cfc7",
+  "treasury": "CBKKYRFRVM32C3WIEG65OKSOB3YRO3ITNYUHPT5XNMSPS6PY5DQDMG5V",
+  "rules": "ops is created, at\nCBKKYRFRVM32C3WIEG65OKSOB3YRO3ITNYUHPT5XNMSPS6PY5DQDMG5V\n\nSigners: 2\n· GCKYMDRUZF7S24EKGOEWZ2UXHR52BDWHR7SCCHL76EWRXQFMX42PIJ4V\n· GAUYJEWL6AGHHDLEO426E7WIMYZUR2Q2UZX3QCLG4RYSGCUA4I7TCIUA\n\nAny one of them alone may pay up to 20.00 USDC in all, over about a day, and only to:\n· GBVB446OBAPDTHHFSZTTHGZWEW56UYPIZUW427FSKF3J5IXPL6JPBPTR\n· base:0xf794266e743e8e4581f1aa86a369ad981027cf30 (on Base)\n· arc:0x5df374ac13ef31470f8f2d35ec5137cfdccccdf9 (on Arc)\n· avalanche:0x1c7d69e69721ce7ec10245a742b701218827000b (on Avalanche)\n· optimism:0x05512de24dd7512aa359978b6fe74a68b49fd81c (on Optimism)\n· polygon:0x202b9c9d688d324b3d6824e6a714b18058c6cfc7 (on Polygon)\nLeft of that now: 20.00 USDC.\n\nAny one of them alone may pay up to 20.00 XLM in all, over about a day, and only to:\n· GBVB446OBAPDTHHFSZTTHGZWEW56UYPIZUW427FSKF3J5IXPL6JPBPTR\nLeft of that now: 20.00 XLM.\n\nAny one of them alone may pay up to 5.00 VOUCHER:GAYJ5ZNZESFFSBJCYRF6SMJPXOY54BJAJG5N2B3EX5T4SOSYD6YFLFFE in all, over about a day, and only to:\n· GBVB446OBAPDTHHFSZTTHGZWEW56UYPIZUW427FSKF3J5IXPL6JPBPTR\nLeft of that now: 5.00 VOUCHER:GAYJ5ZNZESFFSBJCYRF6SMJPXOY54BJAJG5N2B3EX5T4SOSYD6YFLFFE.\n\nAnything else, a change to these rules included, takes 2 of them signing together.\n\nThe network checks every payment against these rules. stelfin is not one of the signers, so it cannot pay anything out by itself, or change a rule. /deposit puts money in.",
   "steps": [
     {
-      "what": "Ada puts 18 USDC in",
+      "what": "Ada puts 25 USDC in",
       "outcome": "paid",
-      "tx": "8f09e0a758aa5c8157abc80857b7b99efcf8a8761077b818a4420b9945f1197a",
-      "ledger": 6453216
+      "tx": "a95293938e517aa03ea61d5bd546c37775ff52b38a3de90063657aafefd69b46",
+      "ledger": 6453848
+    },
+    {
+      "what": "Ada puts 30 XLM in",
+      "outcome": "paid",
+      "tx": "bd44134c79259939d1f258593473c23e4c95524e96e3fa1451ca586be3fe96dd",
+      "ledger": 6453849
+    },
+    {
+      "what": "Ada puts 10 VOUCHER in",
+      "outcome": "paid",
+      "tx": "802691ba843d4cbeb0571305cd2b0bae0a848050b68f1967ff95b16e2c41c7ff",
+      "ledger": 6453851
     },
     {
       "what": "Ben alone pays 3 USDC to the listed address on Stellar",
       "outcome": "paid",
-      "tx": "988b6fb8c96e20fbbda307d73e993b8fb9d495b5f8e1c687c4fef84822866899",
-      "ledger": 6453217
+      "tx": "c477cbed17539f9073c5ca86b34dcd44f301879b736247f501a89eb2925e4b5d",
+      "ledger": 6453854
     },
     {
-      "what": "Ada alone sends 5 USDC to the listed address on Base",
+      "what": "Ben alone pays 5 XLM to the same address",
       "outcome": "paid",
-      "tx": "6c1d3d623810286bc73c01b531ae497db3aa0778c37a6ec23e16d26509474d45",
-      "ledger": 6453220,
-      "arrived": "https://sepolia.basescan.org/tx/0x171283aaa405988035e3a63047d2cc6a885203df48f62895c2c6d0085349c225"
+      "tx": "63f60b411cf0a946233425451edf4c165c8c79383467a0c33e4dd91002935cbb",
+      "ledger": 6453856
     },
     {
-      "what": "stelfin's own server key sends the treasury's money to Base",
+      "what": "Ada alone pays 2 VOUCHER to the same address",
+      "outcome": "paid",
+      "tx": "5a5ff3105bb07b3208b31d2a7bbcf08c86d3529ffc0d20d23e973aa365d2ec6f",
+      "ledger": 6453859
+    },
+    {
+      "what": "Ada alone sends 2 USDC to the listed address on Base",
+      "outcome": "paid",
+      "tx": "15804dfa978358d58cf40eafcd6f489b2cb52517f571009756132f01f1796ad2",
+      "ledger": 6453861,
+      "arrived": [
+        {
+          "chain": "Base",
+          "address": "0xf794266e743e8e4581f1aa86a369ad981027cf30",
+          "link": "https://sepolia.basescan.org/tx/0xd9aca303f7145ed4afe58012c3bcb80d13d1a5bb1ddb58ba6edf30a85d7dacae"
+        }
+      ]
+    },
+    {
+      "what": "Ada alone sends 11 USDC to five addresses on five chains, on one signature",
+      "outcome": "paid",
+      "tx": "13d80cdfdfa8768f74e8f413fbcf356e4efbbc12383477d0b33db635f16f1a86",
+      "ledger": 6453866,
+      "arrived": [
+        {
+          "chain": "Base",
+          "address": "0xf794266e743e8e4581f1aa86a369ad981027cf30",
+          "link": "https://sepolia.basescan.org/tx/0x155be0aafd7d2e88de8e330f740d24e47c96ec739f131d537cf5a8cc2c06dcca"
+        },
+        {
+          "chain": "Arc",
+          "address": "0x5df374ac13ef31470f8f2d35ec5137cfdccccdf9",
+          "link": "https://testnet.arcscan.app/tx/0xfd381a9392605101d16141dfa6ec8a6e99b795b69978d727121e76de87496acd"
+        },
+        {
+          "chain": "Avalanche",
+          "address": "0x1c7d69e69721ce7ec10245a742b701218827000b",
+          "link": "https://testnet.snowtrace.io/tx/0x3d14c26c8461f530a66ea1320ba36b8cae0181973ef2538c38c064ef5c21f68c"
+        },
+        {
+          "chain": "Optimism",
+          "address": "0x05512de24dd7512aa359978b6fe74a68b49fd81c",
+          "link": "https://sepolia-optimism.etherscan.io/tx/0xb6d0f516be365291de0c404f563c3e9d9d7bcd0ef04d0b22e17ea4f61caa3729"
+        },
+        {
+          "chain": "Polygon",
+          "address": "0x202b9c9d688d324b3d6824e6a714b18058c6cfc7",
+          "link": "https://amoy.polygonscan.com/tx/0x82df6fe604ce5230c7e9ae1815c34c458ce08e52fac5c208d147957429f32f2f"
+        }
+      ]
+    },
+    {
+      "what": "stelfin's own server key sends the treasury's money to Base and Arc",
       "outcome": "refused",
-      "tx": "26e567b11b115d64da9c0202476871ae691f2aa8d9724b350a424c922a5cb4cd",
-      "ledger": 6453226,
+      "tx": "754f76e657b63492a401a33ec4a50fe6fa3c304c86aadd088f4b5996a5a3ebe3",
+      "ledger": 6453879,
       "code": "3016"
     },
     {
-      "what": "Ada alone sends to an address on Base that is not listed",
+      "what": "Ada alone sends to a listed address and, in the same batch, to one that is not",
       "outcome": "refused",
-      "tx": "5535a0cf359062e3ede71e93fa7f3f8cb54566b9043249253c67d492bec98736",
-      "ledger": 6453227,
+      "tx": "80e5adc4c71ebdd9d2b5a86787f43ecaed2007288f8f42eb86cff0f102d1564b",
+      "ledger": 6453881,
       "code": "4105"
+    },
+    {
+      "what": "Ada alone sends two payments that are each within what is left of the day's limit, and together over it",
+      "outcome": "refused",
+      "tx": "8ca38210e1c7c129b381a9cd30ac2a8205b5d3015c500ad79eef46c6f87f1b9e",
+      "ledger": 6453882,
+      "code": "3221"
     },
     {
       "what": "Ada alone sends to the listed address, on another chain",
       "outcome": "refused",
-      "tx": "94d485eb8fc25d5fbed9d2ff5b6ae8cd7a53a2892b10c6e1e1ea9106b110f380",
-      "ledger": 6453228,
+      "tx": "f6a6ae0c9cf1622d8dff659b333f12f440a8a07fe7658e93db56af67f7de7dc2",
+      "ledger": 6453883,
       "code": "4105"
     },
     {
-      "what": "Ada alone sends the listed address more than is left of the day's limit",
+      "what": "Ada alone pays more XLM than is left of its own limit",
       "outcome": "refused",
-      "tx": "0b3a3f1febb7586398d5fb15dbc8a33aff799b527ca8f52b8e0eec1d6736e15e",
-      "ledger": 6453229,
+      "tx": "4b1113c74dd46585eaff04d95aa78b092365f9160e61638c9fad8685f08a920b",
+      "ledger": 6453884,
       "code": "3221"
     }
   ]

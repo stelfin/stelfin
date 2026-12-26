@@ -45,38 +45,49 @@ throwaway accounts, in about two minutes. It needs Go and a network connection:
 make demo-treasury
 ```
 
-### The same rules, on other chains
+### Several coins, and other chains
 
-A group's bills are not all on Stellar. Name an address on another chain, and any
-one member may pay it too, out of the same allowance:
+A group holds more than one coin, and its bills are not all on Stellar. The same
+line gives each coin a limit of its own, and lists addresses on other chains beside
+those here:
 
 ```
-/create-treasury ops alone:12 together:2 recipients:G…,base:0x…
-/pay 5 to base:0x…
+/create-treasury ops alone:20 together:2 also:XLM=20,EURC:G…=5 recipients:G…,base:0x…,arc:0x…
+/pay 5 to G… asset:XLM
+/pay 5 to base:0x…, 3 to arc:0x…
 ```
 
-It is one link and one signature. The USDC leaves the treasury on Stellar and
-arrives as USDC on Base, usually within a minute, and the page says when. It goes
-by [Xebra](https://github.com/xebra-org/xebra)'s bridge and SDK, over Circle's own
-transfer protocol, so nothing is wrapped and there is no pool to drain. Base, Arc,
-Avalanche, Optimism and Polygon work, on their testnets.
+The last line is two payments on two chains, with one link and one signature. Up to
+five go at once, and either all of them go or none does. The USDC leaves the
+treasury on Stellar and arrives as USDC on the other chain, usually within a minute,
+and the page says when each has. It goes by
+[Xebra](https://github.com/xebra-org/xebra)'s bridge, batch router and SDK, over
+Circle's own transfer protocol, so nothing is wrapped and there is no pool to drain.
+Base, Arc, Avalanche, Optimism and Polygon work, on their testnets.
 
-The network holds these payments to the rules as well. We tried to send the money
-elsewhere:
+The network checks each payment in a batch against the rules by itself. We tried to
+send the money elsewhere:
 
 | What was sent | What the network did | Transaction |
 | --- | --- | --- |
-| Ada puts 18 USDC in | Paid | [8f09e0a7](https://stellar.expert/explorer/testnet/tx/8f09e0a758aa5c8157abc80857b7b99efcf8a8761077b818a4420b9945f1197a) |
-| Ben alone pays 3 USDC to the listed address on Stellar | Paid | [988b6fb8](https://stellar.expert/explorer/testnet/tx/988b6fb8c96e20fbbda307d73e993b8fb9d495b5f8e1c687c4fef84822866899) |
-| Ada alone sends 5 USDC to the listed address on Base | Paid, and [arrived on Base](https://sepolia.basescan.org/tx/0x171283aaa405988035e3a63047d2cc6a885203df48f62895c2c6d0085349c225) | [6c1d3d62](https://stellar.expert/explorer/testnet/tx/6c1d3d623810286bc73c01b531ae497db3aa0778c37a6ec23e16d26509474d45) |
-| stelfin's own server key sends the treasury's money to Base | **Refused**: not one of the signers (3016) | [26e567b1](https://stellar.expert/explorer/testnet/tx/26e567b11b115d64da9c0202476871ae691f2aa8d9724b350a424c922a5cb4cd) |
-| Ada alone sends to an address on Base that is not listed | **Refused**: address not on the list (4105) | [5535a0cf](https://stellar.expert/explorer/testnet/tx/5535a0cf359062e3ede71e93fa7f3f8cb54566b9043249253c67d492bec98736) |
-| Ada alone sends to the listed address, on another chain | **Refused**: address not on the list (4105) | [94d485eb](https://stellar.expert/explorer/testnet/tx/94d485eb8fc25d5fbed9d2ff5b6ae8cd7a53a2892b10c6e1e1ea9106b110f380) |
-| Ada alone sends the listed address more than is left of the day's limit | **Refused**: over the limit (3221) | [0b3a3f1f](https://stellar.expert/explorer/testnet/tx/0b3a3f1febb7586398d5fb15dbc8a33aff799b527ca8f52b8e0eec1d6736e15e) |
+| Ada puts 25 USDC in | Paid | [a9529393](https://stellar.expert/explorer/testnet/tx/a95293938e517aa03ea61d5bd546c37775ff52b38a3de90063657aafefd69b46) |
+| Ada puts 30 XLM in | Paid | [bd44134c](https://stellar.expert/explorer/testnet/tx/bd44134c79259939d1f258593473c23e4c95524e96e3fa1451ca586be3fe96dd) |
+| Ada puts 10 VOUCHER in | Paid | [802691ba](https://stellar.expert/explorer/testnet/tx/802691ba843d4cbeb0571305cd2b0bae0a848050b68f1967ff95b16e2c41c7ff) |
+| Ben alone pays 3 USDC to the listed address on Stellar | Paid | [c477cbed](https://stellar.expert/explorer/testnet/tx/c477cbed17539f9073c5ca86b34dcd44f301879b736247f501a89eb2925e4b5d) |
+| Ben alone pays 5 XLM to the same address | Paid | [63f60b41](https://stellar.expert/explorer/testnet/tx/63f60b411cf0a946233425451edf4c165c8c79383467a0c33e4dd91002935cbb) |
+| Ada alone pays 2 VOUCHER to the same address | Paid | [5a5ff310](https://stellar.expert/explorer/testnet/tx/5a5ff3105bb07b3208b31d2a7bbcf08c86d3529ffc0d20d23e973aa365d2ec6f) |
+| Ada alone sends 2 USDC to the listed address on Base | Paid, and arrived on [Base](https://sepolia.basescan.org/tx/0xd9aca303f7145ed4afe58012c3bcb80d13d1a5bb1ddb58ba6edf30a85d7dacae) | [15804dfa](https://stellar.expert/explorer/testnet/tx/15804dfa978358d58cf40eafcd6f489b2cb52517f571009756132f01f1796ad2) |
+| Ada alone sends 11 USDC to five addresses on five chains, on one signature | Paid, and arrived on [Base](https://sepolia.basescan.org/tx/0x155be0aafd7d2e88de8e330f740d24e47c96ec739f131d537cf5a8cc2c06dcca), [Arc](https://testnet.arcscan.app/tx/0xfd381a9392605101d16141dfa6ec8a6e99b795b69978d727121e76de87496acd), [Avalanche](https://testnet.snowtrace.io/tx/0x3d14c26c8461f530a66ea1320ba36b8cae0181973ef2538c38c064ef5c21f68c), [Optimism](https://sepolia-optimism.etherscan.io/tx/0xb6d0f516be365291de0c404f563c3e9d9d7bcd0ef04d0b22e17ea4f61caa3729), [Polygon](https://amoy.polygonscan.com/tx/0x82df6fe604ce5230c7e9ae1815c34c458ce08e52fac5c208d147957429f32f2f) | [13d80cdf](https://stellar.expert/explorer/testnet/tx/13d80cdfdfa8768f74e8f413fbcf356e4efbbc12383477d0b33db635f16f1a86) |
+| stelfin's own server key sends the treasury's money to Base and Arc | **Refused**: not one of the signers (3016) | [754f76e6](https://stellar.expert/explorer/testnet/tx/754f76e657b63492a401a33ec4a50fe6fa3c304c86aadd088f4b5996a5a3ebe3) |
+| Ada alone sends to a listed address and, in the same batch, to one that is not | **Refused**: address not on the list (4105) | [80e5adc4](https://stellar.expert/explorer/testnet/tx/80e5adc4c71ebdd9d2b5a86787f43ecaed2007288f8f42eb86cff0f102d1564b) |
+| Ada alone sends two payments that are each within what is left of the day's limit, and together over it | **Refused**: over the limit (3221) | [8ca38210](https://stellar.expert/explorer/testnet/tx/8ca38210e1c7c129b381a9cd30ac2a8205b5d3015c500ad79eef46c6f87f1b9e) |
+| Ada alone sends to the listed address, on another chain | **Refused**: address not on the list (4105) | [f6a6ae0c](https://stellar.expert/explorer/testnet/tx/f6a6ae0c9cf1622d8dff659b333f12f440a8a07fe7658e93db56af67f7de7dc2) |
+| Ada alone pays more XLM than is left of its own limit | **Refused**: over the limit (3221) | [4b1113c7](https://stellar.expert/explorer/testnet/tx/4b1113c74dd46585eaff04d95aa78b092365f9160e61638c9fad8685f08a920b) |
 
-That treasury is [`CCXN4T…RVU5`](https://stellar.expert/explorer/testnet/contract/CCXN4T33MGKTNBC5C2VUI2WHZQLKXM3XBWKOJ5X2XOSILNNBO4AYRVU5).
+That treasury is [`CBKKYR…MG5V`](https://stellar.expert/explorer/testnet/contract/CBKKYRFRVM32C3WIEG65OKSOB3YRO3ITNYUHPT5XNMSPS6PY5DQDMG5V).
+VOUCHER is a coin issued for the test, which stelfin was not told of beforehand.
 
-Run it yourself, in three or four minutes. It needs Go, Node 22 and a network
+Run it yourself, in about five minutes. It needs Go, Node 22 and a network
 connection:
 
 ```bash
@@ -85,11 +96,12 @@ make demo-crosschain
 
 **What it does not do yet.** It is on testnet and has not been audited. From the
 chat you can make the payments one member may make alone. The account accepts a
-payment signed by two, as the last row shows, but the bot cannot collect the
-second signature yet, and nor can it change the rules once they are set. The
-limit covers one asset, and is one amount shared by all the members. A payment to
-another chain cannot be called back once it is sent, and the bridge it goes by has
-not been audited either.
+payment signed by two, as the last row of the first table shows, but the bot
+cannot collect the second signature yet, and nor can it change the rules once they
+are set. Each limit is one amount shared by all the members. Only USDC goes to
+other chains; the other coins are paid on Stellar. A payment to another chain
+cannot be called back once it is sent, and the bridge it goes by has not been
+audited either.
 
 ## What we built during Full Orbit
 
@@ -107,14 +119,15 @@ the project's contributors (the commit history says who wrote what):
   ([`settlement/smartcall.go`](settlement/smartcall.go));
 - the chat commands, and a signing page that refuses to sign if a payment asks
   for any authority beyond it;
-- payments to other chains: the policy contract that limits them
+- a limit for each coin a treasury holds;
+- payments to other chains, one or several at once: the policy contract that limits them
   ([`contracts/accounts/bridge-policy`](contracts/accounts/bridge-policy)), and the
-  use of Xebra's SDK, with every answer checked ([`crosschain`](crosschain));
+  use of Xebra's SDK and batch router, with every answer checked ([`crosschain`](crosschain));
 - the live runs that produced the tables above ([`e2e/guarded_test.go`](e2e/guarded_test.go),
   [`e2e/crosschain_test.go`](e2e/crosschain_test.go)).
 
-Xebra is a separate project with its own entry. Its bridge contract and SDK are used
-here as published, and are not part of what this entry claims.
+Xebra is a separate project with its own entry. Its bridge contract, batch router and SDK are
+used here as published, and are not part of what this entry claims.
 
 ## What else it does
 
@@ -345,7 +358,7 @@ DAO is created on demand and recorded in Postgres, not here.
 | `threshold_policy` | `6d01a78b9a483baca06032151c5f586505f3a375d69631deee90f8d823487a7a` | [tx](https://stellar.expert/explorer/testnet/tx/e57c6c03d0e4d090d6cf47846fb6600ea6de4aa2a9fdeb55f9ec2c1965014c30) | [CAYOUQ…RTIM](https://stellar.expert/explorer/testnet/contract/CAYOUQNX5CTYZA32SF26EMH5SBPE4YMQ4WQMQTZAKSQS6Y5OBJAXRTIM) |
 | `spending_policy` | `0d41238f009df884db5f0f591d7360f92f0aa94e598cbde518a063a03d9b99ce` | [tx](https://stellar.expert/explorer/testnet/tx/def280e82168f1aebf37cbfef24ec419f258ee1286d67bd3fb335c62484ca752) | [CA5KDG…JQ74](https://stellar.expert/explorer/testnet/contract/CA5KDGHNBGWEKZ5YOSJEORZMPHHJRCSO3QZCENIU4OATF6LFUSFDJQ74) |
 | `payee_policy` | `644a87ade45ddb6d07418b6856ecd57f956b50cef324f43aeae0129c66d4757b` | [tx](https://stellar.expert/explorer/testnet/tx/531cb40ec3ba42899494f23fe0babd833e2d641cbaed3db72be634b22df254ca) | [CDHON2…V4ZF](https://stellar.expert/explorer/testnet/contract/CDHON2V7V53KHIIRMGOUJ3RA5W7QHICUNALT33VF6GNCQCPA26L2V4ZF) |
-| `bridge_policy` | `3c17d7e8b95f7f823440d92487c2c8528e204dbd58e7ed35f71530a5d34edd1c` | [tx](https://stellar.expert/explorer/testnet/tx/03edb21872f267deaeb3ae3a59e60f079c728121f17a993e36ae106a752be3cc) | [CDCXF6…PO2V](https://stellar.expert/explorer/testnet/contract/CDCXF6JHVB54IGGQN2RODUJY57UH57XLG7QTBCKW4SJK3WDW7ANNPO2V) |
+| `bridge_policy` | `4841a5a1c589dbf9795e8a5c6ebb53fc35885f22fc9a131c6b2c43a86b09bce8` | [tx](https://stellar.expert/explorer/testnet/tx/c7e65321b7d98b4979c51e8c37eaf7c0038343586522b6e41007d0a1e9638124) | [CDLMYA…N2UE](https://stellar.expert/explorer/testnet/contract/CDLMYAKK6ZCKYG2C3QVZTXPAQHMM4WUQ2W4LWPQ6Q6J65YL5ALXON2UE) |
 
 Those hashes are not taken on trust. `contracts/deployments.json` is embedded in
 the binary, one test rebuilds every contract and checks the hashes match this

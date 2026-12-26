@@ -607,6 +607,15 @@ stelfin is not a signer. It creates the account, pays fees and builds calls.
 payments the rules forbid, straight to the network, which refuses each one.
 What it did last is in `docs/evidence/guarded-treasury.json`.
 
+**Holding several assets.** `also:XLM=100,EURC:G…=50` gives the treasury a rule for
+each, beside the one `alone:` makes. Each has its own allowance, up to five in all,
+and each pays the Stellar addresses in `recipients:`. A rule holds only its token's
+contract, and stelfin has to say which asset that is, including one it was never
+configured with. It asks the contract for its name and works out the address that
+asset's contract would have. The name is used only if the two match
+(`namedToken` in `api/guarded.go`), and the signing page does the same sum. Once a
+rule names an asset, its code alone is enough: `/pay 5 to G… asset:EURC`.
+
 **Paying other chains.** `recipients:G…,base:0x…` names addresses on other
 chains beside those on Stellar, and `/pay 5 to base:0x…` sends USDC there. The
 chains are Base, Arc, Avalanche, Optimism and Polygon, on their testnets. The
@@ -624,20 +633,41 @@ says, and each has its own copy of what it checks against:
    for this treasury, this amount, this address and this chain, or that offers
    more than a fifth in fees.
 2. `api.SendGuarded` takes the bridge's address from the policy on chain, and
-   refuses a call that would have the treasury authorise more than four calls.
+   refuses a call that would have the treasury authorise more than four calls for
+   each payment.
 3. `web/static/treasury.js` reads the calls the treasury authorises under the
    request, which are what moves the money, and refuses unless they are the same
    payment. The bridge's address is pinned there.
 4. `bridge-policy` decides, on the network
    ([contracts/accounts](../contracts/accounts/README.md)).
 
+**Several at once.** `/pay 5 to base:0x…, 3 to arc:0x…` is one transaction and one
+signature. It calls Xebra's batch router, which calls the bridge once for each
+payment and holds nothing. The treasury authorises every call under it, so
+`bridge-policy` checks each payment on its own and counts them all, and one that is
+refused undoes the rest. The signing page reads each payment out of the list, and
+refuses unless the calls the treasury authorises are those payments, in that order.
+
+Five is the most. The network caps what one transaction publishes in events at 16,384
+bytes, and five payments came to 16,200, at 3,240 each. A payment of more than about
+500 USDC pays the bridge a fee of its own and publishes more, so fewer of those fit.
+Simulation does not apply the cap, so `settlement.PrepareSmartCall` counts the bytes
+and refuses a call the network would have failed. Payments on Stellar go one at a
+time: the router is only for the bridge.
+
+**Only USDC crosses.** Xebra's SDK also has routes for USDT0, PYUSD, USDe and sUSDe,
+over LayerZero. They are on mainnet only, and guarded treasuries are on testnet
+only, so there is nothing here to try them against. Those assets would also need a
+policy of their own, because they leave by a different call.
+
 The allowance inside the request ends after about five minutes, so the link is to
 be signed within four. It stays good for an hour after that, for the page to say
 when the payment has arrived. That is Circle's word, read through the helper. A
 payment that has left cannot be called back, and one to a wrong address is gone.
 
-`make demo-crosschain` sends 5 USDC to Base on testnet, waits for it, and then
-tries to send the rest elsewhere. What it did last is in
+`make demo-crosschain` makes a treasury that holds three assets, pays in each, sends
+USDC to one address on Base and then to five addresses on five chains on one
+signature, waits for all of it to arrive, and then tries to send the rest elsewhere. What it did last is in
 `docs/evidence/crosschain-treasury.json`. The policy, the bridge and stelfin are
 not audited, and there is no mainnet version.
 

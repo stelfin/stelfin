@@ -441,8 +441,14 @@ type step struct {
 	// Code is the reason the treasury's contracts gave. Zero is the network
 	// itself refusing a signature that is not there.
 	Code string `json:"code,omitempty"`
-	// Arrived is the transaction on another chain that delivered it.
-	Arrived string `json:"arrived,omitempty"`
+	// Arrived is where each payment to another chain was paid out.
+	Arrived []arrival `json:"arrived,omitempty"`
+}
+
+type arrival struct {
+	Chain   string `json:"chain"`
+	Address string `json:"address"`
+	Link    string `json:"link"`
 }
 
 // add reads the transaction back from the network, so that what is recorded is

@@ -78,7 +78,7 @@ test-crosschain: crosschain-deps ## Test the cross-chain helper
 	@cd crosschain/helper && $(NODE) --test
 
 .PHONY: demo-crosschain
-demo-crosschain: crosschain-deps ## Send USDC from a treasury on live testnet to Base, then try to send it elsewhere
+demo-crosschain: crosschain-deps ## Pay from a treasury on live testnet to five other chains, then try to send it elsewhere
 	STELFIN_DEMO_RECORD=$(CURDIR)/docs/evidence/crosschain-treasury.json \
 		$(GO) test -tags=e2e ./e2e/ -run TestCrosschainTreasuryEndToEnd -count=1 -v -timeout 12m
 
