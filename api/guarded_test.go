@@ -400,6 +400,13 @@ func TestAPaymentToAnotherChainIsBuiltUnderItsRule(t *testing.T) {
 		t.Errorf("following what was not sent: %v", err)
 	}
 
+	stranger := "base:0x" + strings.Repeat("5", 40)
+	var unlisted *GuardRefusal
+	if _, err := g.svc.SendGuarded(ctx, g.scope, g.guarded, g.who, stranger, 1); !errors.As(err, &unlisted) ||
+		unlisted.Code != GuardPayeeNotListed {
+		t.Errorf("a stranger: %v", err)
+	}
+
 	// The bridge's policy and the payee policy each say "not listed".
 	g.chain.refusesSigned = map[string]uint32{"bridge": 4105}
 	var refusal *GuardRefusal

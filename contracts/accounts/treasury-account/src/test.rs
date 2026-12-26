@@ -88,7 +88,7 @@ impl Messenger {
 }
 
 /// Stands in for XebraCctpWrapper v2: its calls, in its order, with a fee of 3.
-/// The real one is what `e2e/bridge_test.go` pays through.
+/// The real one is what `e2e/crosschain_test.go` pays through.
 #[contract]
 struct Bridge;
 

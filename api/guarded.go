@@ -532,6 +532,11 @@ func (s *Service) SendGuarded(
 	if err := s.screen(evmAddress(recipient)); err != nil {
 		return nil, err
 	}
+	if !slices.Contains(rule.Beyond, recipient) {
+		// As above: the network would say so too, after the bridge had been
+		// asked for a price, and what is wrong with the price is not the news.
+		return nil, &GuardRefusal{Code: GuardPayeeNotListed}
+	}
 	route, err := s.route(ctx, cfg)
 	if err != nil {
 		return nil, err
