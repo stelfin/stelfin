@@ -16,7 +16,7 @@ of stelfin's approval policy it covers, and which it does not, is in
 ## What is here
 
 - `treasury-account/`: the account. Its constructor takes the members, a threshold,
-  the addresses of the three policies below, and a list of pay rules. It writes one
+  the addresses of the four policies below, and a list of pay rules. It writes one
   `Default` rule with the members as `Delegated` signers, which needs the threshold,
   and one narrower rule for each pay rule: one asset, fewer signatures, a limit over a
   window, and a payee list if there is one. All of it happens in the transaction that
@@ -38,6 +38,17 @@ of stelfin's approval policy it covers, and which it does not, is in
   rule. `treasury-account` attaches it to a pay rule that has a list. Its limits and measured cost are in the
   documentation at the top of `src/lib.rs`.
 
+- `bridge-policy/`: stelfin's own, for a treasury that also pays addresses on other
+  chains. It is attached by itself to a `Default` rule, since such a payment calls three
+  contracts, and it lets that rule do only this: `transfer` the token to a listed payee,
+  or send it through Xebra's bridge to a listed address on a listed chain. Both count
+  against one limit. It checks the burn that Circle carries out, and not only the
+  request to the bridge: the recipient, the chain, that nobody is named to hold the
+  delivery up, and that Circle's fee is under a tenth. It counts signers itself, so a
+  rule that lost it would need every signer and not just one. The bridge and Circle's
+  contract are fixed when it is deployed. `treasury-account` uses it in place of the
+  other three when a pay rule names recipients on other chains.
+
 ## Why a workspace of its own
 
 `stellar-accounts` 0.8.0 is built on `soroban-sdk` 28. `../Cargo.toml` pins
@@ -55,6 +66,7 @@ deployed contracts move to next.
     cargo test --manifest-path contracts/accounts/Cargo.toml    # part of make test-contracts
     make build-accounts                                           # stellar contract build
     make demo-treasury                                            # create one on testnet and try to break it
+    make demo-crosschain                                          # the same, paying an address on Base
 
 Since `soroban-sdk` 28, a plain `cargo build --target wasm32v1-none` is not enough for
 a release WASM. Use `stellar contract build` (`stellar-cli` 25.2.0 or later).

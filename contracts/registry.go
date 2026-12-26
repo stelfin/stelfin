@@ -39,6 +39,7 @@ const (
 	// The treasury held by a smart account, and the policy contracts its rules
 	// point at. Built from contracts/accounts.
 	TreasuryAccount = "treasury_account"
+	BridgePolicy    = "bridge_policy"
 	PayeePolicy     = "payee_policy"
 	SpendingPolicy  = "spending_policy"
 	ThresholdPolicy = "threshold_policy"
@@ -64,6 +65,8 @@ type Deployment struct {
 	// Instance is the contract itself, for one that is deployed once and shared
 	// by every treasury. Empty for one that is created per treasury.
 	Instance string `json:"instance,omitempty"`
+	// Constructor is what a shared contract was created with, by name.
+	Constructor map[string]string `json:"constructor,omitempty"`
 }
 
 type contractEntry struct {

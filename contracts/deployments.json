@@ -11,7 +11,8 @@
     "One upload per network. A treasury's own contract instance lives in Postgres, not",
     "here: this file is about the code, not about who is running it. The policy",
     "contracts are the exception: each is deployed once and serves every treasury,",
-    "so its address is here as `instance`.",
+    "so its address is here as `instance`, with what it was created with, if",
+    "anything, as `constructor`.",
     "",
     "`workspace` is where the package is built from, when it is not contracts/ itself."
   ],
@@ -41,9 +42,25 @@
       "workspace": "accounts",
       "networks": {
         "testnet": {
-          "wasm_hash": "c2c4909af2ac404a0478a45929b41e82f8e1bd85144964c9929f450b53f9400b",
-          "upload_tx": "b0615bf4116d876308b2d1d2479bd217bb67bd180abdb32006b57763beec8631",
-          "uploaded_at": "2026-12-25"
+          "wasm_hash": "8e6a6eea75359a9a1bfff0d4c1668e739d4def66e25d65c4d20e0a35363d4082",
+          "upload_tx": "a8d2d754970c113c93cf5cda46ac5106f5302c1c5887527dd4caf0630904842e",
+          "uploaded_at": "2026-12-26"
+        }
+      }
+    },
+    "bridge_policy": {
+      "package": "bridge-policy",
+      "workspace": "accounts",
+      "networks": {
+        "testnet": {
+          "wasm_hash": "3c17d7e8b95f7f823440d92487c2c8528e204dbd58e7ed35f71530a5d34edd1c",
+          "upload_tx": "03edb21872f267deaeb3ae3a59e60f079c728121f17a993e36ae106a752be3cc",
+          "uploaded_at": "2026-12-26",
+          "instance": "CDCXF6JHVB54IGGQN2RODUJY57UH57XLG7QTBCKW4SJK3WDW7ANNPO2V",
+          "constructor": {
+            "bridge": "CBKBCGWRTE2LGLSJZV33GVAX5GI3ESSZLUCIZL2UTPCTWFIERJIXIFFG",
+            "messenger": "CDNG7HXAPBWICI2E3AUBP3YZWZELJLYSB6F5CC7WLDTLTHVM74SLRTHP"
+          }
         }
       }
     },
