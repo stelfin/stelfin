@@ -138,6 +138,16 @@ Boundary between external Stellar infrastructure (`STELFIN_HORIZON_URL`, `STELFI
 
 ---
 
+### B5a — The Cross-Chain Helper, Xebra's Bridge & Circle
+
+Boundary between `crosschain/helper` (Xebra's SDK, Circle's fee and delivery API) and `crosschain/`, `api/`.
+
+| STRIDE | Threat | Control | Enforcing Code & Tests |
+|---|---|---|---|
+| **T** / **S** Redirected payment | A compromised helper, or a package it depends on, encodes a request to another address, chain or amount, or with a ruinous fee. | The helper holds no key. The request is read back field by field, the bridge's address comes from the policy on chain, the signing page reads the calls that move the money for itself, and `bridge-policy` refuses an unlisted recipient or an amount over the limit on the network. | `crosschain/crosschain.go` (`readRequest`), `crosschain/crosschain_test.go` (`TestTheHelpersRequestIsReadBack`), `api/guarded.go` (`SendGuarded`), `web/static/treasury.js` (`sentAway`), `contracts/accounts/bridge-policy/src/lib.rs`, `e2e/crosschain_test.go` |
+| **E** Extra authority | A payment to another chain asks the treasury to authorise calls beyond it. | At most four calls, each checked by the policy, and by the page against the request. | `settlement/smartcall.go` (`MaxCalls`), `api/guarded_test.go` (`TestAPaymentToAnotherChainIsBuiltUnderItsRule`), `web/static/treasury.test.js` |
+| **R** False delivery | The helper or Circle says a payment arrived when it did not. | Not prevented. It is reported as Circle's word, with a link to the transaction on the other chain, and nothing else depends on it. | `api/guarded.go` (`CallDelivery`) |
+
 ### B6 — Connector Egress, Sealed Credentials & Remote Responses
 
 Boundary between stelfin (`api/connectors.go`, `connector/`, `connector/egress/`, `connector/mcpclient/`, `connector/sheets/`, `connector/webhook/`) and org-registered external endpoints.
@@ -200,6 +210,10 @@ Each risk below is a settled decision or stated limit already documented in [doc
    - The double-entry ledger begins watching when an address is linked (`TxOpening` records pre-existing balance on first spend), omits external counterparty addresses and memos from CSV statements (recording transaction hashes), and books a linked member wallet in the first workspace that linked it.
    - Contract treasuries display only XLM and the deployment's configured asset, do not automatically restore archived state (`ErrArchivedState`), and rely on live simulation rather than ingesting governance events (`proposed`, `voted`, `decided`) into the double-entry ledger.
    - Free-tier deployment sleep (15m idle / ~13s wake exceeding Discord's 3s limit unless pinged via `/health`) and periodic testnet resets are operational assumptions.
+8. **Payments to other chains rest on contracts stelfin does not control** ([docs/architecture.md — On chain, for a smart-account treasury](architecture.md#on-chain-for-a-smart-account-treasury)):
+   - They go through Xebra's bridge contract and Circle's CCTP. The bridge has not been audited, its owner can pause it and change its fees up to its own caps, and neither can send money to an address the treasury does not list.
+   - A member the rule trusts could pay the bridge's own contract, up to the limit, and send nothing on. The limit bounds that and nothing returns it.
+   - Nobody can check that a listed address belongs to who the group thinks it does, and a payment to a wrong one is not refunded.
 
 ---
 

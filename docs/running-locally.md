@@ -318,6 +318,27 @@ two approvers with a wallet.
 | a proposer who is a signer | `/pay 20 to G… asset:XLM` | One link and one signature, if the rules allow it. If not, the reply says which rule refused it, and nothing is built. |
 | anyone with a role | `/rules` | The signers, the limit, what is left of it now and the recipients, read from the network. |
 
+### Paying other chains
+
+A guarded treasury can also pay addresses on Base, Arc, Avalanche, Optimism and
+Polygon, on their testnets, in Circle's USDC. That needs a helper running beside
+stelfin, and Node 22:
+
+```bash
+make crosschain-helper          # in a terminal of its own; listens on 127.0.0.1:8090
+```
+
+Set `STELFIN_CROSSCHAIN_URL=http://127.0.0.1:8090`, and set `STELFIN_ASSET_ISSUER` to
+`GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5`, Circle's issuer on
+testnet, since no other USDC can go. `HELPER_ADDR` moves the helper. Then:
+
+| Who | Types | What happens |
+|---|---|---|
+| an admin | `/create_treasury ops alone:500 together:2 recipients:G…,base:0x…` | As above, and any one member may pay that address on Base too, out of the same 500. |
+| a proposer who is a signer | `/pay 5 to base:0x…` | One link, to sign within four minutes. The page says what it costs and when it has arrived. The least is 1 USDC. |
+
+`make demo-crosschain` does all of it on testnet with throwaway accounts.
+
 A payment that takes two of them, and a change to the rules, cannot be made from
 the chat yet. `make demo-treasury` makes a payment signed by two, on testnet.
 

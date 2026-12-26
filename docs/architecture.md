@@ -70,6 +70,7 @@ Package layout:
 | `connector/webhook` | outbound webhook connector adapter |
 | `mcp/` | stelfin as an MCP server at `POST /mcp` |
 | `ledger/`, `ledger/store/` | the double-entry engine, migrations, and every org-scoped query in the system |
+| `crosschain/` | payments to other chains: the client that checks what the helper says, and `crosschain/helper`, which runs Xebra's SDK |
 | `settlement/` | transaction construction, description, submission — classic and Soroban |
 | `ingestion/` | Horizon and Soroban event ingestion |
 | `contracts/` | the Rust Soroban workspace (`dao-treasury`, `connector-registry`) and deployment metadata; `contracts/accounts/` is a separate workspace for the guarded treasury: a smart account and its policy contracts |
@@ -605,6 +606,40 @@ stelfin is not a signer. It creates the account, pays fees and builds calls.
 `make demo-treasury` takes the server's own key and a member's and sends the
 payments the rules forbid, straight to the network, which refuses each one.
 What it did last is in `docs/evidence/guarded-treasury.json`.
+
+**Paying other chains.** `recipients:G…,base:0x…` names addresses on other
+chains beside those on Stellar, and `/pay 5 to base:0x…` sends USDC there. The
+chains are Base, Arc, Avalanche, Optimism and Polygon, on their testnets. The
+money goes through [Xebra](https://github.com/xebra-org/xebra)'s bridge
+contract, which has Circle burn it on Stellar and mint it on the other chain, so
+no wrapped token and no pool is involved.
+
+Xebra's SDK checks the address, prices the payment and encodes the request. It
+is TypeScript and stelfin is one static binary, so it runs beside stelfin in
+`crosschain/helper`, and a deployment without `STELFIN_CROSSCHAIN_URL` has none
+of this. The helper holds no key and is not believed. Four things check what it
+says, and each has its own copy of what it checks against:
+
+1. `crosschain/crosschain.go` reads the request back and refuses one that is not
+   for this treasury, this amount, this address and this chain, or that offers
+   more than a fifth in fees.
+2. `api.SendGuarded` takes the bridge's address from the policy on chain, and
+   refuses a call that would have the treasury authorise more than four calls.
+3. `web/static/treasury.js` reads the calls the treasury authorises under the
+   request, which are what moves the money, and refuses unless they are the same
+   payment. The bridge's address is pinned there.
+4. `bridge-policy` decides, on the network
+   ([contracts/accounts](../contracts/accounts/README.md)).
+
+The allowance inside the request ends after about five minutes, so the link is to
+be signed within four. It stays good for an hour after that, for the page to say
+when the payment has arrived. That is Circle's word, read through the helper. A
+payment that has left cannot be called back, and one to a wrong address is gone.
+
+`make demo-crosschain` sends 5 USDC to Base on testnet, waits for it, and then
+tries to send the rest elsewhere. What it did last is in
+`docs/evidence/crosschain-treasury.json`. The policy, the bridge and stelfin are
+not audited, and there is no mainnet version.
 
 **What is not built:** collecting a second member's signature in the chat, so a
 payment that needs `together` cannot be made from there, and nor can a change
