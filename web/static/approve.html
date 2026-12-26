@@ -51,7 +51,7 @@
     font: 16px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
     display: flex; justify-content: center; padding: 24px 16px 48px;
   }
-  main { width: 100%; max-width: 30rem; }
+  main { width: 100%; max-width: 30rem; min-width: 0; }
   h1 { font-size: var(--t-lg); font-weight: 600; margin: 0 0 0.6rem; text-wrap: balance; }
   h2 { font-size: var(--t-md); font-weight: 600; margin: 1.5rem 0 0.5rem; }
   p.lede { color: var(--muted); margin: 0 0 1.5rem; font-size: var(--t-md); }
@@ -132,6 +132,21 @@
   ul.people { list-style: none; padding: 0; margin: 0.25rem 0 0; font-size: var(--t-sm); }
   ul.people li { padding: 0.15rem 0; word-break: break-all; }
   ul.people li code { color: var(--muted); }
+  .row.arg { flex-direction: column; gap: 0.25rem; }
+  .row.arg dd { text-align: left; word-break: normal; min-width: 0; }
+  .scv-node { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.35rem; min-width: 0; max-width: 100%; }
+  .scv-type { color: var(--muted); font-size: var(--t-mono); }
+  .scv-val { overflow-wrap: anywhere; word-break: break-all; white-space: pre-wrap; }
+  .scv-empty { color: var(--muted); font-style: italic; font-size: var(--t-mono); }
+  .scv-list { width: 100%; margin: 0.2rem 0 0; padding-left: 1.15rem; border-left: 2px solid var(--line); }
+  .scv-list li { padding: 0.2rem 0; }
+  .scv-map { list-style: none; padding-left: 0.7rem; }
+  .scv-entry { display: flex; flex-direction: column; gap: 0.15rem; padding: 0.25rem 0; border-bottom: 1px dashed var(--line); }
+  .scv-entry:last-child { border-bottom: 0; }
+  .scv-mapped { padding-left: 0.75rem; border-left: 1px solid var(--line); }
+  .scv-exact { margin-top: 0.25rem; font-size: var(--t-mono); color: var(--muted); }
+  .scv-exact summary { cursor: pointer; user-select: none; }
+  .scv-exact code { display: block; margin-top: 0.2rem; overflow-wrap: anywhere; word-break: break-all; }
 </style>
 </head>
 <body>
@@ -254,6 +269,7 @@
      contract call would otherwise fail to render rather than refuse. -->
 <script src="/static/scval.js"></script>
 <script src="/static/describe.js"></script>
+<script src="/static/scvaltree.js"></script>
 <script src="/static/policy.js"></script>
 <script src="/static/chain.js"></script>
 <script src="/static/clipboard.js"></script>

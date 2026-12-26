@@ -21,6 +21,7 @@ const NEEDS = {
   "stellar-sdk.min.js": [],
   "describe.js": ["stellar-sdk.min.js", "scval.js"],
   "scval.js": ["stellar-sdk.min.js"],
+  "scvaltree.js": [],
   "policy.js": [],
   // Reads the link's token and keeps it for the tab, so a page can be reloaded.
   "linktoken.js": [],
@@ -41,7 +42,7 @@ const NEEDS = {
   // Builds the SEP-7 link a phone wallet opens, and its QR code.
   "sep7.js": ["qrcode-generator.js"],
   "approve.js": [
-    "linktoken.js", "stellar-sdk.min.js", "describe.js", "policy.js", "chain.js", "clipboard.js", "wallet.js",
+    "linktoken.js", "stellar-sdk.min.js", "describe.js", "scvaltree.js", "policy.js", "chain.js", "clipboard.js", "wallet.js",
     "outcome.js", "sep7.js",
   ],
   "reclaim.js": [

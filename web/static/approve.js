@@ -264,10 +264,33 @@
         const dt = document.createElement("dt");
         dt.textContent = field.label;
         const dd = document.createElement("dd");
-        const code = document.createElement("code");
-        code.textContent = field.kind === "address" ? short(field.value) : field.value;
-        code.title = field.value;
-        dd.appendChild(code);
+        let tree = null;
+        if (op.type === "invoke_contract" && field.kind === "raw" && /^arg \d+$/.test(field.label)) {
+          try {
+            tree = StelfinScvalTree.parse(field.value);
+          } catch (_) {
+            tree = null;
+          }
+        }
+        if (tree) {
+          row.className = "row arg";
+          dd.appendChild(StelfinScvalTree.renderDOM(tree, document));
+          const details = document.createElement("details");
+          details.className = "scv-exact";
+          const sum = document.createElement("summary");
+          sum.textContent = "exact form";
+          const exact = document.createElement("code");
+          exact.setAttribute("translate", "no");
+          exact.textContent = field.value;
+          details.appendChild(sum);
+          details.appendChild(exact);
+          dd.appendChild(details);
+        } else {
+          const code = document.createElement("code");
+          code.textContent = field.kind === "address" ? short(field.value) : field.value;
+          code.title = field.value;
+          dd.appendChild(code);
+        }
         row.appendChild(dt);
         row.appendChild(dd);
         dl.appendChild(row);
