@@ -273,6 +273,29 @@ test("a deposit goes from you to this treasury, or it is not a deposit", () => {
   );
 });
 
+// Authorisations: what one covers, and in whose name it is given.
+const covers = (contract, name, values, under = []) =>
+  new xdr.SorobanAuthorizedInvocation({
+    function: xdr.SorobanAuthorizedFunction.sorobanAuthorizedFunctionTypeContractFn(
+      new xdr.InvokeContractArgs({ contractAddress: new Address(contract).toScAddress(), functionName: name, args: values })
+    ),
+    subInvocations: under,
+  });
+const by = (who, rootInvocation) =>
+  new xdr.SorobanAuthorizationEntry({
+    credentials: who
+      ? xdr.SorobanCredentials.sorobanCredentialsAddress(
+          new xdr.SorobanAddressCredentials({
+            address: new Address(who).toScAddress(),
+            nonce: xdr.Int64.fromString("1"),
+            signatureExpirationLedger: 100,
+            signature: xdr.ScVal.scvVoid(),
+          })
+        )
+      : xdr.SorobanCredentials.sorobanCredentialsSourceAccount(),
+    rootInvocation,
+  });
+
 // What a payment from a treasury held by a smart account carries: the
 // treasury's authority for the transfer, and the member's for the treasury's
 // check of it. Each part can be swapped for something it should not be.
@@ -280,27 +303,6 @@ function guardedPayment(change = {}) {
   const from = change.from || TREASURY;
   const token = change.token || XLM;
   const args = change.args || [addr(from), addr(PAYEE), i128(120000000n)];
-  const covers = (contract, name, values, under = []) =>
-    new xdr.SorobanAuthorizedInvocation({
-      function: xdr.SorobanAuthorizedFunction.sorobanAuthorizedFunctionTypeContractFn(
-        new xdr.InvokeContractArgs({ contractAddress: new Address(contract).toScAddress(), functionName: name, args: values })
-      ),
-      subInvocations: under,
-    });
-  const by = (who, rootInvocation) =>
-    new xdr.SorobanAuthorizationEntry({
-      credentials: who
-        ? xdr.SorobanCredentials.sorobanCredentialsAddress(
-            new xdr.SorobanAddressCredentials({
-              address: new Address(who).toScAddress(),
-              nonce: xdr.Int64.fromString("1"),
-              signatureExpirationLedger: 100,
-              signature: xdr.ScVal.scvVoid(),
-            })
-          )
-        : xdr.SorobanCredentials.sorobanCredentialsSourceAccount(),
-      rootInvocation,
-    });
   const check = covers(TREASURY, "__check_auth", [memo()]);
   const auth = (change.auth || ((x) => x))(
     [by(from, covers(token, "transfer", args)), by(null, check)],
@@ -348,6 +350,110 @@ test("a payment from a treasury that asks a member for anything more is refused"
   refused({ token: ELSEWHERE }, /does not know/);
   // And somebody else's treasury is not this one.
   refused({ from: ELSEWHERE }, /more than your own authority|somebody other than you/);
+});
+
+const BRIDGE = Object.keys(treasury.BRIDGES)[0];
+const MESSENGER = treasury.BRIDGES[BRIDGE];
+const FRIEND = Buffer.from("0".repeat(24) + "9f1b2c3d4e5f60718293a4b5c6d7e8f901234567", "hex");
+const bytes = (b) => xdr.ScVal.scvBytes(b);
+const FORWARD = Buffer.concat([Buffer.from("cctp-forward"), Buffer.alloc(20)]);
+
+// What sending to another chain carries: the request, and the three calls the
+// treasury authorises under it. Each value can be swapped for a wrong one.
+function sending(change = {}) {
+  const usdc = change.token || USDC;
+  const v = {
+    user: addr(TREASURY), amount: i128(50000000n), domain: u32(6), to: bytes(FRIEND), most: i128(554070n), needs: false,
+    fee: i128(5000n), feeTo: addr(BRIDGE), spender: addr(MESSENGER), allowed: i128(49995000n),
+    burned: i128(49995000n), burnDomain: u32(6), burnTo: bytes(FRIEND), finisher: bytes(Buffer.alloc(32)),
+    delivery: i128(549070n), hook: bytes(FORWARD), ...change,
+  };
+  const request = xdr.ScVal.scvMap(
+    Object.entries({
+      amount: v.amount, approval_expiration_ledger: u32(5055), deadline: nativeToScVal(1800000600n, { type: "u64" }),
+      destination_domain: v.domain, max_fee: v.delivery, max_wrapper_fee: v.most, min_finality_threshold: u32(2000),
+      mint_recipient: v.to, recipient_needs_account: xdr.ScVal.scvBool(v.needs), recipient_owner: bytes(Buffer.alloc(32)),
+      user: v.user,
+    }).map(([key, val]) => new xdr.ScMapEntry({ key: xdr.ScVal.scvSymbol(key), val }))
+  );
+  const calls = [
+    covers(usdc, "transfer", [addr(TREASURY), v.feeTo, v.fee]),
+    covers(usdc, "approve", [addr(TREASURY), v.spender, v.allowed, u32(5055)]),
+    covers(MESSENGER, "deposit_for_burn_with_hook", [
+      addr(TREASURY), v.burned, v.burnDomain, v.burnTo, addr(usdc), v.finisher, v.delivery, u32(2000), v.hook,
+    ]),
+  ];
+  const auth = [
+    by(TREASURY, covers(BRIDGE, "bridge", [request], (change.calls || ((x) => x))(calls))),
+    by(null, change.check || covers(TREASURY, "__check_auth", [memo()])),
+  ];
+  const account = new StellarSdk.Account(me.publicKey(), "1");
+  const envelopeXDR = new StellarSdk.TransactionBuilder(account, { fee: "100", networkPassphrase: NETWORK })
+    .addOperation(invoke(change.bridge || BRIDGE, "bridge", [request], auth))
+    .setTimeout(240)
+    .build()
+    .toXDR();
+  return read(describe.describeTx(envelopeXDR, NETWORK), { approvals: treasury.approvals(envelopeXDR, NETWORK) });
+}
+
+test("a payment to another chain is read as that, fees and all", () => {
+  const out = sending();
+  assert.strictEqual(out.kind, "send");
+  assert.strictEqual(out.heading, "Send to Base");
+  assert.deepStrictEqual(rows(out), {
+    Send: "5.00 USDC", To: "0x9f1b2c3d4e5f60718293a4b5c6d7e8f901234567", Fees: "up to 0.055407 USDC",
+    Arrives: "about 4.944593 USDC", Token: USDC,
+  });
+  assert.match(out.what, /cannot be called back/);
+});
+
+test("a payment to another chain that is not one payment all through is refused", () => {
+  const other = bytes(Buffer.concat([Buffer.alloc(12), Buffer.alloc(20, 5)]));
+  const part = /not part of this payment/;
+  for (const [change, pattern] of [
+    // The request says one thing, and what moves the money another.
+    [{ burnTo: other }, part],
+    [{ burnDomain: u32(1) }, part],
+    [{ finisher: other }, part],
+    [{ hook: bytes(Buffer.from("something else")) }, part],
+    [{ burned: i128(50000000n) }, part],
+    [{ fee: i128(554071n) }, part],
+    [{ feeTo: addr(ELSEWHERE) }, part],
+    [{ spender: addr(ELSEWHERE) }, part],
+    [{ allowed: i128(50000001n) }, part],
+    [{ calls: (c) => [...c, covers(USDC, "transfer", [addr(TREASURY), addr(ELSEWHERE), i128(1n)])] }, part],
+    [{ calls: (c) => [...c, covers(ELSEWHERE, "anything", [])] }, part],
+    [{ calls: ([a, b, c]) => [a, b, covers(MESSENGER, "deposit_for_burn_with_hook", [], [c])] }, part],
+    [{ calls: ([a, b]) => [a, b] }, /nothing that sends/],
+    // The request is not one to sign.
+    [{ user: addr(ELSEWHERE) }, /not paid by this treasury/],
+    [{ amount: i128(0n) }, /pays nothing/],
+    [{ domain: u32(5) }, /chain this page does not know/],
+    [{ to: bytes(Buffer.alloc(32)) }, /not an address on that chain/],
+    [{ to: bytes(Buffer.alloc(32, 5)) }, /not an address on that chain/],
+    [{ needs: true }, /account to be opened/],
+    [{ most: i128(10000001n) }, /more than a fifth/],
+    [{ token: ELSEWHERE }, part],
+    [{ bridge: ELSEWHERE }, /more than your own authority/],
+    [{ check: covers(USDC, "transfer", [addr(me.publicKey()), addr(ELSEWHERE), i128(5n)]) }, /more than this payment/],
+  ]) {
+    assert.throws(() => sending(change), pattern, Object.keys(change).join());
+  }
+});
+
+test("the pinned bridge is the one the bridge policy was created with", () => {
+  const { contracts } = JSON.parse(
+    fs.readFileSync(path.join(__dirname, "..", "..", "contracts", "deployments.json"), "utf8")
+  );
+  const { bridge, messenger } = contracts.bridge_policy.networks.testnet.constructor;
+  assert.deepStrictEqual(treasury.BRIDGES, { [bridge]: messenger });
+});
+
+test("the chains are the ones the server sends to", () => {
+  const source = fs.readFileSync(path.join(__dirname, "..", "..", "crosschain", "crosschain.go"), "utf8");
+  const there = [...source.matchAll(/^\t\{"[a-z]+", "([A-Za-z]+)", (\d+)\},$/gm)].map(([, name, domain]) => [domain, name]);
+  assert.ok(there.length > 0);
+  assert.deepStrictEqual(treasury.CHAINS, Object.fromEntries(there));
 });
 
 test("an authorisation in anybody else's name is refused", () => {

@@ -389,8 +389,135 @@
         count: call.args().length,
         same: hex(call.args()) === made,
         under: root.subInvocations().length,
+        calls: root.subInvocations().map(beneath),
       };
     });
+  }
+
+  // One call under an authorisation, with its values as plain ones: an address
+  // is text, bytes are bytes, and every whole number wider than 32 bits is a
+  // BigInt.
+  function beneath(invocation) {
+    const fn = invocation.function();
+    if (fn.switch().name !== "sorobanAuthorizedFunctionTypeContractFn") {
+      throw new Refused("it authorises something other than a call to a contract");
+    }
+    const call = fn.contractFn();
+    return {
+      contract: StellarSdk.Address.fromScAddress(call.contractAddress()).toString(),
+      name: call.functionName().toString(),
+      args: call.args().map((v) => StellarSdk.scValToNative(v)),
+      under: invocation.subInvocations().length,
+    };
+  }
+
+  // The bridge a treasury's rules send through, and Circle's contract that it
+  // burns with. They are what contracts/deployments.json says the bridge policy
+  // was created with, which treasury.test.js checks.
+  const BRIDGES = {
+    CBKBCGWRTE2LGLSJZV33GVAX5GI3ESSZLUCIZL2UTPCTWFIERJIXIFFG: "CDNG7HXAPBWICI2E3AUBP3YZWZELJLYSB6F5CC7WLDTLTHVM74SLRTHP",
+  };
+
+  // Circle's numbers for the chains, as crosschain/crosschain.go has them.
+  const CHAINS = { 1: "Avalanche", 2: "Optimism", 6: "Base", 7: "Polygon", 26: "Arc" };
+
+  // Circle's instruction to deliver on the other chain, and nothing else.
+  const FORWARD = "636374702d666f7277617264" + "0".repeat(40);
+
+  // A payment out of a treasury to an address on another chain, or null when
+  // this is not one.
+  //
+  // The call is to the bridge, and says where the money goes. What moves it is
+  // what the treasury authorises under that call: a fee to the bridge, an
+  // allowance to Circle's contract, and the burn there. So each of those is
+  // read as well, and has to be the same payment.
+  function sentAway(op, d, expected, tokens) {
+    const bridge = field(op, "contract");
+    if (!Object.prototype.hasOwnProperty.call(BRIDGES, bridge)) return null;
+    const messenger = BRIDGES[bridge];
+    if (field(op, "function") !== "bridge" || field(op, "arguments") !== "1") {
+      throw new Refused("it asks the bridge for something other than a payment");
+    }
+    const r = struct(parse(field(op, "arg 0")), [
+      "amount", "approval_expiration_ledger", "deadline", "destination_domain", "max_fee", "max_wrapper_fee",
+      "min_finality_threshold", "mint_recipient", "recipient_needs_account", "recipient_owner", "user",
+    ], "the payment");
+    if (address(r.user, "the payer") !== expected.treasury) throw new Refused("it is not paid by this treasury");
+    const sum = amount(r.amount, "the amount");
+    const most = amount(r.max_wrapper_fee, "the fee");
+    const domain = whole(r.destination_domain, "u32", "the chain").toString();
+    const to = as(r.mint_recipient, "bytes", "the recipient");
+    if (sum <= 0n) throw new Refused("it pays nothing");
+    if (!Object.prototype.hasOwnProperty.call(CHAINS, domain)) throw new Refused("it goes to a chain this page does not know");
+    if (!/^0{24}[0-9a-f]{40}$/.test(to) || /^0+$/.test(to)) throw new Refused("the recipient is not an address on that chain");
+    if (flag(r.recipient_needs_account, "opening an account")) throw new Refused("it asks for an account to be opened");
+    if (most < 0n || most * 5n > sum) throw new Refused("more than a fifth of it could go in fees");
+
+    const list = expected.approvals || [];
+    if (list.length !== 2 || field(op, "authorizations") !== "2") {
+      throw new Refused("a payment from this treasury is authorised by the treasury and by you, and this is not");
+    }
+    const [account, you] = list;
+    if (account.who !== expected.treasury || account.contract !== bridge || account.name !== "bridge" || !account.same) {
+      throw new Refused("what the treasury authorises is not this payment");
+    }
+    onlyTheCheck(you, expected);
+
+    const not = () => new Refused("the treasury authorises something that is not part of this payment");
+    const hex = (bytes) => Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+    const seen = {};
+    for (const call of account.calls) {
+      const a = call.args;
+      if (call.under !== 0 || seen[call.name]) throw not();
+      seen[call.name] = call;
+      const known = Object.prototype.hasOwnProperty.call(tokens, call.contract);
+      if (call.name === "transfer" && known && a.length === 3) {
+        if (a[0] !== expected.treasury || a[1] !== bridge || a[2] < 0n || a[2] > most) throw not();
+      } else if (call.name === "approve" && known && a.length === 4) {
+        if (a[0] !== expected.treasury || a[1] !== messenger || a[2] > sum) throw not();
+      } else if (call.name === "deposit_for_burn_with_hook" && call.contract === messenger && a.length === 9) {
+        if (a[0] !== expected.treasury || String(a[2]) !== domain || hex(a[3]) !== to || !/^0{64}$/.test(hex(a[5])) ||
+            hex(a[8]) !== FORWARD) throw not();
+      } else {
+        throw not();
+      }
+    }
+    const burn = seen.deposit_for_burn_with_hook;
+    if (!burn) throw new Refused("the treasury authorises nothing that sends the money");
+    const token = burn.args[4];
+    if (!Object.prototype.hasOwnProperty.call(tokens, token) ||
+        [seen.transfer, seen.approve].some((call) => call && call.contract !== token)) {
+      throw new Refused("it pays in a token this page does not know");
+    }
+    const [burned, delivery] = [burn.args[1], burn.args[6]];
+    const kept = seen.transfer ? seen.transfer.args[2] : 0n;
+    if (burned <= 0n || delivery < 0n || kept + burned > sum || kept + delivery > most) throw not();
+    const chain = CHAINS[domain];
+    const code = tokens[token].split(" ")[0];
+    return {
+      kind: "send",
+      chain,
+      heading: "Send to " + chain,
+      what: "It pays out of the treasury now, on your signature alone, to an address on " + chain +
+        ". The network checks it against the treasury's own rules when it is sent, and refuses it if they do not let one member pay this. Once sent it cannot be called back.",
+      rows: [
+        { label: "Send", value: units(sum) + " " + code },
+        { label: "To", value: "0x" + to.slice(24), note: "on " + chain, code: true },
+        { label: "Fees", value: "up to " + units(kept + delivery) + " " + code, note: "the bridge's, and Circle's for delivering it" },
+        { label: "Arrives", value: "about " + units(burned - delivery) + " " + code },
+        { label: "Token", value: token, note: tokenName(token, tokens), code: true },
+      ],
+      treasury: expected.treasury,
+      function: "bridge",
+    };
+  }
+
+  // The member's own entry, which has to be the treasury's check and no more.
+  function onlyTheCheck(you, expected) {
+    if (you.who !== SOURCE || you.contract !== expected.treasury || you.name !== "__check_auth" ||
+        you.count !== 1 || you.under !== 0) {
+      throw new Refused("it asks you to authorise more than this payment");
+    }
   }
 
   // A payment out of a treasury held by a smart account, or null when this is
@@ -419,10 +546,7 @@
         !account.same || account.under !== 0) {
       throw new Refused("what the treasury authorises is not this payment");
     }
-    if (you.who !== SOURCE || you.contract !== expected.treasury || you.name !== "__check_auth" ||
-        you.count !== 1 || you.under !== 0) {
-      throw new Refused("it asks you to authorise more than this payment");
-    }
+    onlyTheCheck(you, expected);
     const sum = amount(args[2], "the amount");
     if (sum <= 0n) throw new Refused("it pays nothing");
     return {
@@ -461,6 +585,8 @@
     const tokens = expected.tokens || {};
     const guarded = guardedPayment(op, d, expected, tokens);
     if (guarded !== null) return guarded;
+    const away = sentAway(op, d, expected, tokens);
+    if (away !== null) return away;
 
     // Who is being asked to authorise it. Only the account sending it: an
     // entry in anybody else's name is that somebody's authority, riding along.
@@ -556,5 +682,5 @@
   // both pages' interpreters, rather than a second that could drift from it.
   const readers = { as, address, whole, amount, struct };
 
-  return { read, approvals, parse, tokens, noteCommitment, units, readers, Refused, NOTE_DOMAIN };
+  return { read, approvals, BRIDGES, CHAINS, parse, tokens, noteCommitment, units, readers, Refused, NOTE_DOMAIN };
 });
