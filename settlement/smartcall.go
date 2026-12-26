@@ -36,6 +36,10 @@ type SmartCallRequest struct {
 // whoever asked for it expected.
 var ErrTooManyCalls = errors.New("settlement: the call does more in the account's name than was expected")
 
+// ErrTooManyEvents reports a call that simulates and that the network would then
+// refuse, for publishing more than one transaction may.
+var ErrTooManyEvents = errors.New("settlement: the call publishes more than one transaction may")
+
 // PrepareSmartCall builds a call that a smart account makes on the authority of
 // the member who sends it, who signs an ordinary transaction and nothing else.
 //
@@ -89,6 +93,9 @@ func (c *Client) PrepareSmartCall(ctx context.Context, req SmartCallRequest) (*P
 	withAuth, sim, err := c.SimulateWithAuth(ctx, built, auth)
 	if err != nil {
 		return nil, err
+	}
+	if sim.EventBytes > MaxEventBytes {
+		return nil, fmt.Errorf("%w: %d bytes", ErrTooManyEvents, sim.EventBytes)
 	}
 	assembled, err := c.Assemble(withAuth, sim)
 	if err != nil {

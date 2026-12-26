@@ -2,6 +2,7 @@ package settlement
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"math"
@@ -141,6 +142,34 @@ type Simulation struct {
 	ReturnValue string
 	// LatestLedger is the ledger the call was simulated against.
 	LatestLedger uint32
+	// EventBytes is what the call's events and its return value come to, which
+	// the network caps at MaxEventBytes and simulation does not.
+	EventBytes int
+}
+
+// MaxEventBytes is the network's cap on the events of one transaction and what
+// it returns: tx_max_contract_events_size_bytes, 16 KiB on testnet and mainnet
+// in December 2026. Validators can raise it.
+const MaxEventBytes = 16_384
+
+// eventBytes adds up what counts towards MaxEventBytes. Simulation also lists
+// events that are only there to debug with, and those do not count.
+func eventBytes(resp protocol.SimulateTransactionResponse) int {
+	total := 0
+	for _, encoded := range resp.EventsXDR {
+		var event xdr.DiagnosticEvent
+		if err := xdr.SafeUnmarshalBase64(encoded, &event); err != nil || event.Event.Type != xdr.ContractEventTypeContract {
+			continue
+		}
+		if raw, err := event.Event.MarshalBinary(); err == nil {
+			total += len(raw)
+		}
+	}
+	if len(resp.Results) > 0 && resp.Results[0].ReturnValueXDR != nil {
+		raw, _ := base64.StdEncoding.DecodeString(*resp.Results[0].ReturnValueXDR)
+		total += len(raw)
+	}
+	return total
 }
 
 // Simulate runs a contract call against current ledger state without submitting
@@ -193,6 +222,7 @@ func (c *Client) Simulate(ctx context.Context, tx *txnbuild.Transaction) (*Simul
 
 	out := &Simulation{
 		TransactionData: resp.TransactionDataXDR, MinResourceFee: fee, LatestLedger: resp.LatestLedger,
+		EventBytes: eventBytes(resp),
 	}
 	if len(resp.Results) > 0 {
 		if auth := resp.Results[0].AuthXDR; auth != nil {
