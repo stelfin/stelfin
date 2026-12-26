@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -163,5 +164,20 @@ func TestAListedPayeeStopsAPayroll(t *testing.T) {
 	}
 	if n := f.openProposals(t); n != 0 {
 		t.Errorf("%d proposals were opened", n)
+	}
+}
+
+func TestAnAddressOnAnotherChainIsScreened(t *testing.T) {
+	const listed = "0x9F1b2c3d4e5f60718293a4b5c6d7e8f901234567"
+	l, err := NewScreeningList(listFile(t, listed+" # Example\n"), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var hit *PayeeScreenedError
+	if err := l.Screen(strings.ToLower(listed)); !errors.As(err, &hit) || hit.Label != "Example" {
+		t.Errorf("in other letters: %v", err)
+	}
+	if err := l.Screen(listed[:41] + "8"); err != nil {
+		t.Errorf("another: %v", err)
 	}
 }

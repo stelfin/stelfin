@@ -3,11 +3,18 @@ package api
 import (
 	"context"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"math/big"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stellar/go-stellar-sdk/keypair"
 	"github.com/stellar/go-stellar-sdk/txnbuild"
@@ -15,10 +22,13 @@ import (
 
 	"github.com/stelfin/stelfin/contracts/smartaccount"
 	"github.com/stelfin/stelfin/contracts/treasuryabi"
+	"github.com/stelfin/stelfin/crosschain"
 	"github.com/stelfin/stelfin/ledger/store"
+	"github.com/stelfin/stelfin/settlement"
 )
 
 var guardPolicies = smartaccount.Policies{
+	Bridge:    "CDCXF6JHVB54IGGQN2RODUJY57UH57XLG7QTBCKW4SJK3WDW7ANNPO2V",
 	Payees:    "CDHON2V7V53KHIIRMGOUJ3RA5W7QHICUNALT33VF6GNCQCPA26L2V4ZF",
 	Spending:  "CA5KDGHNBGWEKZ5YOSJEORZMPHHJRCSO3QZCENIU4OATF6LFUSFDJQ74",
 	Threshold: "CAYOUQNX5CTYZA32SF26EMH5SBPE4YMQ4WQMQTZAKSQS6Y5OBJAXRTIM",
@@ -129,7 +139,24 @@ func newGuardedFixture(t *testing.T, name string) *guardedFixture {
 // transferAsks is what simulation says a payment from the treasury needs.
 func (g *guardedFixture) transferAsks(t *testing.T) {
 	t.Helper()
-	account, token := addressOf(t, g.guarded.Address), addressOf(t, g.xlm)
+	g.asksFor(t, g.xlm, "transfer")
+}
+
+// asksFor is what simulation says a call needs the treasury to authorise, with
+// others under it.
+func (g *guardedFixture) asksFor(t *testing.T, contract, function string, under ...string) {
+	t.Helper()
+	account, token := addressOf(t, g.guarded.Address), addressOf(t, contract)
+	made := func(name string) xdr.SorobanAuthorizedFunction {
+		return xdr.SorobanAuthorizedFunction{
+			Type:       xdr.SorobanAuthorizedFunctionTypeSorobanAuthorizedFunctionTypeContractFn,
+			ContractFn: &xdr.InvokeContractArgs{ContractAddress: *token.Address, FunctionName: xdr.ScSymbol(name)},
+		}
+	}
+	root := xdr.SorobanAuthorizedInvocation{Function: made(function)}
+	for _, name := range under {
+		root.SubInvocations = append(root.SubInvocations, xdr.SorobanAuthorizedInvocation{Function: made(name)})
+	}
 	entry, err := xdr.MarshalBase64(xdr.SorobanAuthorizationEntry{
 		Credentials: xdr.SorobanCredentials{
 			Type: xdr.SorobanCredentialsTypeSorobanCredentialsAddress,
@@ -137,10 +164,7 @@ func (g *guardedFixture) transferAsks(t *testing.T) {
 				Address: *account.Address, Signature: xdr.ScVal{Type: xdr.ScValTypeScvVoid},
 			},
 		},
-		RootInvocation: xdr.SorobanAuthorizedInvocation{Function: xdr.SorobanAuthorizedFunction{
-			Type:       xdr.SorobanAuthorizedFunctionTypeSorobanAuthorizedFunctionTypeContractFn,
-			ContractFn: &xdr.InvokeContractArgs{ContractAddress: *token.Address, FunctionName: "transfer"},
-		}},
+		RootInvocation: root,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -249,5 +273,186 @@ func TestAGuardedTreasuryIsCreatedAndRecorded(t *testing.T) {
 	g.svc.cfg.Treasuries.Guarded = nil
 	if _, err := g.svc.CreateGuardedTreasury(ctx, g.scope, params); !errors.Is(err, ErrContractTreasuriesOff) {
 		t.Errorf("with its contracts not on this network: %v", err)
+	}
+}
+
+const (
+	farFriend = "base:0x9f1b2c3d4e5f60718293a4b5c6d7e8f901234567"
+	bridgeAt  = "CBKBCGWRTE2LGLSJZV33GVAX5GI3ESSZLUCIZL2UTPCTWFIERJIXIFFG"
+)
+
+// helperSays stands in for crosschain/helper. It answers any payment with the
+// request for that payment, as its own tests check it does.
+type helperSays struct {
+	to       string
+	delivery string
+}
+
+func (h *helperSays) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if strings.HasPrefix(r.URL.Path, "/v1/delivery/") {
+		_, _ = fmt.Fprintf(w, `{"state":%q,"chain":"Base"}`, h.delivery)
+		return
+	}
+	var ask struct{ User, Address, Amount string }
+	_ = json.NewDecoder(r.Body).Decode(&ask)
+	address := ask.Address
+	if h.to != "" {
+		address = h.to
+	}
+	var recipient, nobody [32]byte
+	raw, _ := hex.DecodeString(strings.TrimPrefix(address, "0x"))
+	copy(recipient[12:], raw)
+	out := map[string]any{"domain": 6, "recipient": hex.EncodeToString(recipient[:])}
+	if r.URL.Path == "/v1/prepare" {
+		sum, _ := strconv.ParseInt(ask.Amount, 10, 64)
+		number := func(n int64) xdr.ScVal { v, _ := treasuryabi.Amount(big.NewInt(n)); return v }
+		user, _ := treasuryabi.Address(ask.User)
+		deadline := xdr.Uint64(1)
+		request, _ := xdr.MarshalBase64(treasuryabi.Struct(map[string]xdr.ScVal{
+			"user": user, "amount": number(sum), "destination_domain": treasuryabi.U32(6),
+			"mint_recipient": treasuryabi.Memo(recipient), "max_fee": number(550_000), "max_wrapper_fee": number(550_000),
+			"min_finality_threshold": treasuryabi.U32(2000), "approval_expiration_ledger": treasuryabi.U32(1),
+			"recipient_needs_account": treasuryabi.Bool(false), "recipient_owner": treasuryabi.Memo(nobody),
+			"deadline": {Type: xdr.ScValTypeScvU64, U64: &deadline},
+		}))
+		out["request"], out["fee"], out["arrives"] = request, "550000", strconv.FormatInt(sum-550_000, 10)
+	}
+	_ = json.NewEncoder(w).Encode(out)
+}
+
+// newFarFixture has a treasury whose one rule pays other chains too.
+func newFarFixture(t *testing.T, name string) (*guardedFixture, *helperSays) {
+	t.Helper()
+	g := newGuardedFixture(t, name)
+	says := &helperSays{delivery: crosschain.Waiting}
+	srv := httptest.NewServer(says)
+	t.Cleanup(srv.Close)
+	client, err := crosschain.New(srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g.svc.cfg.Treasuries.Guarded.Crosschain = client
+	usdc, err := g.svc.settle.AssetContract(g.svc.cfg.Asset)
+	if err != nil {
+		t.Fatal(err)
+	}
+	friend, err := crosschain.Parse(farFriend)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := g.chain.answer
+	g.chain.answer = func(name string, args []xdr.ScVal) (xdr.ScVal, bool) {
+		switch name {
+		case "get_route":
+			return treasuryabi.Struct(map[string]xdr.ScVal{
+				"bridge": addressOf(t, bridgeAt), "messenger": addressOf(t, g.xlm),
+			}), true
+		case "get_usdc":
+			return addressOf(t, usdc), true
+		case "get_context_rule":
+			if uint32(*args[0].U32) == 2 {
+				return ruleValue(t, 2, "", []string{g.wallet.Address(), g.payee}, []string{guardPolicies.Bridge}), true
+			}
+		case "get_reach":
+			payees, err := treasuryabi.Addresses([]string{g.payee})
+			return treasuryabi.Struct(map[string]xdr.ScVal{
+				"payees": payees, "recipients": treasuryabi.Vec([]xdr.ScVal{friend.ScVal()}),
+				"threshold": treasuryabi.U32(1), "token": addressOf(t, usdc),
+			}), err == nil
+		}
+		return before(name, args)
+	}
+	return g, says
+}
+
+func TestAPaymentToAnotherChainIsBuiltUnderItsRule(t *testing.T) {
+	g, says := newFarFixture(t, "guarded-far")
+	ctx := context.Background()
+
+	state, err := g.svc.GuardedTreasuryState(ctx, g.scope, g.guarded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(state.Rules) != 1 || state.Unread != 0 || !state.Rules[0].Crosses || state.Rules[0].Need != 1 ||
+		len(state.Rules[0].Beyond) != 1 || crosschain.Display(state.Rules[0].Beyond[0]) != farFriend {
+		t.Fatalf("read %+v", state)
+	}
+
+	g.asksFor(t, bridgeAt, "bridge", "transfer", "approve", "deposit_for_burn_with_hook")
+	sent, err := g.svc.SendGuarded(ctx, g.scope, g.guarded, g.who, farFriend, 50_000_000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	view, err := g.svc.LoadMemberCall(ctx, g.scope, sent.Hash)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if view.Call.Function != BridgeFunction || view.Call.Contract != bridgeAt || sent.Fee != 550_000 ||
+		view.Call.Says != "Send 5.00 USDC to "+farFriend || !sent.LinkUntil.After(sent.ExpiresAt) {
+		t.Errorf("recorded %+v for %+v", view.Call, sent)
+	}
+	// Signing has to be over before Circle's allowance runs out.
+	if left := time.Until(sent.ExpiresAt); left > 5*time.Minute {
+		t.Errorf("there are %s to sign in", left)
+	}
+	// Nothing has been sent, so there is nothing to follow.
+	if _, err := g.svc.CallDelivery(ctx, g.scope, sent.Hash); !errors.Is(err, store.ErrNoMemberCall) {
+		t.Errorf("following what was not sent: %v", err)
+	}
+
+	// The bridge's policy and the payee policy each say "not listed".
+	g.chain.refusesSigned = map[string]uint32{"bridge": 4105}
+	var refusal *GuardRefusal
+	if _, err := g.svc.SendGuarded(ctx, g.scope, g.guarded, g.who, farFriend, 50_000_000); !errors.As(err, &refusal) ||
+		refusal.Code != GuardPayeeNotListed {
+		t.Errorf("not listed: %v", err)
+	}
+	g.chain.refusesSigned = nil
+
+	// A call that asks the treasury for more than a payment is not built.
+	g.asksFor(t, bridgeAt, "bridge", "transfer", "approve", "deposit_for_burn_with_hook", "transfer")
+	if _, err := g.svc.SendGuarded(ctx, g.scope, g.guarded, g.who, farFriend, 50_000_000); !errors.Is(err, settlement.ErrTooManyCalls) {
+		t.Errorf("a call too many: %v", err)
+	}
+	// Nor is one the helper made out to somebody else.
+	says.to = "0x" + strings.Repeat("5", 40)
+	if _, err := g.svc.SendGuarded(ctx, g.scope, g.guarded, g.who, farFriend, 50_000_000); !errors.Is(err, crosschain.ErrNotAsked) {
+		t.Errorf("another recipient: %v", err)
+	}
+
+	g.svc.cfg.Treasuries.Guarded.Crosschain = nil
+	if _, err := g.svc.SendGuarded(ctx, g.scope, g.guarded, g.who, farFriend, 1); !errors.Is(err, ErrNoCrosschain) {
+		t.Errorf("with no helper: %v", err)
+	}
+}
+
+func TestATreasuryIsCreatedToPayAnotherChain(t *testing.T) {
+	g, _ := newFarFixture(t, "guarded-far-create")
+	ctx := context.Background()
+	params := CreateGuardedParams{
+		Label: "far", Members: []string{g.wallet.Address(), keypair.MustRandom().Address()}, Together: 2,
+		Alone: 5_000_000_000, Asset: g.svc.cfg.Asset, Beyond: []string{farFriend}, By: g.identity,
+	}
+	var said *RefusalError
+	for name, change := range map[string]func(*CreateGuardedParams){
+		"in something the bridge does not carry": func(p *CreateGuardedParams) { p.Asset = txnbuild.NativeAsset{} },
+		"to the same one twice":                  func(p *CreateGuardedParams) { p.Beyond = []string{farFriend, farFriend} },
+	} {
+		p := params
+		change(&p)
+		if _, err := g.svc.CreateGuardedTreasury(ctx, g.scope, p); !errors.As(err, &said) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	fresh := createdAt
+	createdAt = anotherContract()
+	t.Cleanup(func() { createdAt = fresh })
+	if _, err := g.svc.CreateGuardedTreasury(ctx, g.scope, params); err != nil {
+		t.Fatal(err)
+	}
+
+	g.svc.cfg.Treasuries.Guarded.Crosschain = nil
+	if _, err := g.svc.CreateGuardedTreasury(ctx, g.scope, params); !errors.Is(err, ErrNoCrosschain) {
+		t.Errorf("with no helper: %v", err)
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -32,8 +33,9 @@ func (e *PayeeScreenedError) Error() string {
 	return fmt.Sprintf("api: %s is on the sanctions list", e.Address)
 }
 
-// ScreeningList is a sanctions list read from a file of Stellar addresses, one
-// a line, with anything after # as its label.
+// ScreeningList is a sanctions list read from a file of addresses, one a line,
+// with anything after # as its label. They are Stellar addresses, or 0x ones for
+// the chains a treasury can send to.
 type ScreeningList struct {
 	path   string
 	maxAge time.Duration
@@ -102,7 +104,7 @@ func (l *ScreeningList) refresh() error {
 		// A line that is not an address is a payee that would go unscreened,
 		// so it fails the whole list rather than being skipped.
 		if !screenable(entry) {
-			return fmt.Errorf("%w: line %d is not a Stellar address", ErrScreeningUnavailable, n)
+			return fmt.Errorf("%w: line %d is not an address", ErrScreeningUnavailable, n)
 		}
 		listed[accountOf(entry)] = strings.TrimSpace(label)
 	}
@@ -113,7 +115,14 @@ func (l *ScreeningList) refresh() error {
 	return nil
 }
 
+// evmPattern is an address on the chains a treasury can send to. Its letters may
+// be of either case, which is a checksum and not part of the address.
+var evmPattern = regexp.MustCompile(`^0x[0-9a-fA-F]{40}$`)
+
 func screenable(address string) bool {
+	if evmPattern.MatchString(address) {
+		return true
+	}
 	if strkey.IsValidEd25519PublicKey(address) || strkey.IsValidContractAddress(address) {
 		return true
 	}
@@ -124,6 +133,9 @@ func screenable(address string) bool {
 // accountOf is the account a payment to address reaches: a muxed address names
 // the same account as the plain one under it.
 func accountOf(address string) string {
+	if evmPattern.MatchString(address) {
+		return strings.ToLower(address)
+	}
 	if !strings.HasPrefix(address, "M") {
 		return address
 	}

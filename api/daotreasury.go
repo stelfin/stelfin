@@ -707,6 +707,9 @@ func (s *Service) AdoptContractTreasury(
 type PreparedCall struct {
 	Hash      string
 	ExpiresAt time.Time
+	// LinkUntil is when the link to it stops working, when that is later than
+	// when it has to be signed.
+	LinkUntil time.Time
 }
 
 // memberCall is one call to build.

@@ -13,6 +13,7 @@ import (
 	"github.com/stelfin/stelfin/api"
 	"github.com/stelfin/stelfin/chat"
 	"github.com/stelfin/stelfin/contracts/smartaccount"
+	"github.com/stelfin/stelfin/crosschain"
 	"github.com/stelfin/stelfin/internal/money"
 	"github.com/stelfin/stelfin/ledger/store"
 )
@@ -57,6 +58,17 @@ func (f *fakeSender) PayGuarded(
 ) (*api.PreparedCall, error) {
 	f.chain.paid = append(f.chain.paid, fmt.Sprintf("%s to %s native:%v", amount.Display(), to, asset.IsNative()))
 	return f.prepared()
+}
+
+func (f *fakeSender) SendGuarded(
+	_ context.Context, _ api.Scope, _ store.Treasury, _ store.Member, to string, amount money.Stroops,
+) (*api.SentBeyond, error) {
+	f.chain.paid = append(f.chain.paid, amount.Display()+" USDC to "+to)
+	call, err := f.prepared()
+	if err != nil {
+		return nil, err
+	}
+	return &api.SentBeyond{PreparedCall: call, Fee: 550_000, Arrives: amount - 550_000}, nil
 }
 
 // guardedWorkspace has two approvers with wallets, and one without.
@@ -148,6 +160,45 @@ func TestAPaymentFromAGuardedTreasuryIsOneLinkToSign(t *testing.T) {
 	mentions(t, h.say(t, space, "pay", "12 to "+to+" for the audit"), "can't carry a memo")
 	if len(h.sender.chain.paid) != 1 || len(h.sender.chain.proposed) != 0 {
 		t.Errorf("built %v and proposed %v", h.sender.chain.paid, h.sender.chain.proposed)
+	}
+}
+
+const onBase = "base:0x9f1b2c3d4e5f60718293a4b5c6d7e8f901234567"
+
+func TestATreasuryCanPayAnotherChain(t *testing.T) {
+	h := newHarness(t, true)
+	space := nextSpace()
+	guardedWorkspace(t, h, space)
+	payee := keypair.MustRandom().Address()
+
+	mentions(t, h.say(t, space, "create-treasury", "far recipients:"+onBase), "Only a treasury with alone:")
+	mentions(t, h.say(t, space, "create-treasury", "far alone:500 recipients:base:0x12"), "isn't an address on Base")
+	mentions(t, h.say(t, space, "create-treasury", "far alone:500 recipients:solana:0x12"), "I can send to base, arc")
+	if len(h.sender.chain.guarded) != 0 {
+		t.Fatalf("created %+v", h.sender.chain.guarded)
+	}
+	h.say(t, space, "create-treasury", "far alone:500 recipients:"+payee+","+onBase)
+	p := h.sender.chain.guarded[0]
+	if len(p.Payees) != 1 || p.Payees[0] != payee || len(p.Beyond) != 1 || p.Beyond[0] != onBase {
+		t.Fatalf("created with %+v", p)
+	}
+
+	mentions(t, h.say(t, space, "pay", "5 to "+onBase), "To send 5.00 USDC from far to\n"+onBase,
+		"cost up to 0.055 of it, so about 4.945 arrives", "Sign it here", "can't be called back")
+	mentions(t, h.say(t, space, "pay", "5 to "+onBase+" asset:XLM"), "Only USDC")
+	mentions(t, h.say(t, space, "pay", "5 to base:0x12"), "isn't an address on Base")
+	mentions(t, h.say(t, space, "pay", "5 to "+onBase+" for lunch"), "can't carry a memo")
+	if got := strings.Join(h.sender.chain.paid, ";"); got != "5.00 USDC to "+onBase {
+		t.Errorf("built %q", got)
+	}
+	for want, refusal := range map[string]error{
+		"isn't set up to pay other chains":                             api.ErrNoCrosschain,
+		"no rule that lets one member pay an address on another chain": api.ErrNoRouteRule,
+		"couldn't get a price":                                         fmt.Errorf("asking: %w", crosschain.ErrUnavailable),
+		"I threw it away":                                              crosschain.ErrNotAsked,
+	} {
+		h.sender.chain.refuse = refusal
+		mentions(t, h.say(t, space, "pay", "5 to "+onBase), want)
 	}
 }
 

@@ -15,6 +15,7 @@ import (
 	"github.com/stellar/go-stellar-sdk/txnbuild"
 
 	"github.com/stelfin/stelfin/chat"
+	"github.com/stelfin/stelfin/crosschain"
 	"github.com/stelfin/stelfin/identity"
 	"github.com/stelfin/stelfin/ledger/store"
 	"github.com/stelfin/stelfin/settlement"
@@ -152,6 +153,7 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("POST /v1/proposal/wallet-callback", s.handleWalletCallback)
 	mux.HandleFunc("GET /v1/call", s.handleCall)
 	mux.HandleFunc("POST /v1/call/submit", s.handleCallSubmit)
+	mux.HandleFunc("GET /v1/call/delivery", s.handleCallDelivery)
 	mux.HandleFunc("GET /v1/statement", s.handleStatement)
 	// Liveness: the process is up and serving. Deliberately asks nothing of
 	// anything else, because this is what a platform's health check and a
@@ -780,6 +782,8 @@ func (s *Server) writeError(w http.ResponseWriter, r *http.Request, err error) {
 		// since moved on. Neither can be sent, and both are put right the
 		// same way, by asking for a fresh one.
 		http.Error(w, "expired", http.StatusGone)
+	case errors.Is(err, crosschain.ErrUnavailable), errors.Is(err, ErrNoCrosschain):
+		http.Error(w, "the other chain cannot be asked about just now", http.StatusServiceUnavailable)
 	case errors.Is(err, ErrContractTreasuriesOff):
 		http.Error(w, "contract treasuries are not available", http.StatusServiceUnavailable)
 	case errors.Is(err, ErrCallFailedOnChain):

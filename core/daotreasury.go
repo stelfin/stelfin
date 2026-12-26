@@ -16,6 +16,7 @@ import (
 	"github.com/stelfin/stelfin/api"
 	"github.com/stelfin/stelfin/chat"
 	"github.com/stelfin/stelfin/contracts/treasuryabi"
+	"github.com/stelfin/stelfin/crosschain"
 	"github.com/stelfin/stelfin/internal/money"
 	"github.com/stelfin/stelfin/ledger/store"
 	"github.com/stelfin/stelfin/settlement"
@@ -211,7 +212,11 @@ func (s *Service) needsWallet(ctx context.Context, r *request) error {
 
 // callLink hands a member the link to the one call they asked for.
 func (s *Service) callLink(ctx context.Context, r *request, prepared *api.PreparedCall, lead, after string) error {
-	link, err := r.links.IssueCallLink(r.scope, prepared.Hash, prepared.ExpiresAt)
+	until := prepared.ExpiresAt
+	if prepared.LinkUntil.After(until) {
+		until = prepared.LinkUntil
+	}
+	link, err := r.links.IssueCallLink(r.scope, prepared.Hash, until)
 	if err != nil {
 		return err
 	}
@@ -279,6 +284,20 @@ func (s *Service) refusedOnChain(
 		return true, r.reply(ctx, s.refusalText(refusal.Code, treasury, r.member))
 	case errors.As(err, &guard):
 		return true, r.reply(ctx, guardRefusalText(guard.Code, treasury, r.member))
+	case errors.Is(err, api.ErrNoCrosschain):
+		return true, r.reply(ctx, "This deployment isn't set up to pay other chains.")
+	case errors.Is(err, api.ErrNoRouteRule):
+		return true, r.reply(ctx, fmt.Sprintf(
+			"%s has no rule that lets one member pay an address on another chain. A treasury is given "+
+				"those when it is created: /create-treasury ops alone:500 together:2 recipients:base:0x…",
+			treasuryName(treasury)))
+	case errors.Is(err, crosschain.ErrUnavailable):
+		return true, r.reply(ctx,
+			"I couldn't get a price for sending to that chain just now, so I haven't built anything. Try again in a minute.")
+	case errors.Is(err, crosschain.ErrNotAsked):
+		return true, r.reply(ctx,
+			"What came back for that wasn't the payment you asked for, so I threw it away. Nothing was "+
+				"built. Tell whoever runs this deployment.")
 	case errors.Is(err, api.ErrNoGuardRule):
 		return true, r.reply(ctx, fmt.Sprintf(
 			"%s has no rule that lets one member pay in that asset. /rules shows what it does allow.",
@@ -387,7 +406,8 @@ func (s *Service) createTreasury(ctx context.Context, r *request) error {
 				"name anyone it should be able to pay from the start with recipients:GABC…,GDEF…\n\n"+
 				"Or let each member pay small amounts without a vote: /create-treasury ops alone:500 together:2 "+
 				"makes one where anyone may pay up to 500 a day by themselves, and anything more takes two. "+
-				"With recipients: they may pay only those.")
+				"With recipients: they may pay only those, and an address on another chain can be one: "+
+				"recipients:base:0x…")
 	}
 	if !labelPattern(label) {
 		return r.reply(ctx, "A treasury's name is a short word: letters, digits and hyphens, starting with a letter.")
@@ -404,9 +424,16 @@ func (s *Service) createTreasury(ctx context.Context, r *request) error {
 		return r.reply(ctx, reply)
 	}
 
-	var recipients []string
+	var recipients, beyond []string
 	for _, address := range strings.FieldsFunc(args["recipients"], func(c rune) bool { return c == ',' || c == ';' }) {
 		address = strings.TrimSpace(address)
+		if _, _, elsewhere := crosschain.Split(address); elsewhere {
+			if _, err := crosschain.Parse(address); err != nil {
+				return s.notOnThatChain(ctx, r, err)
+			}
+			beyond = append(beyond, address)
+			continue
+		}
 		if !payable(address) {
 			return r.reply(ctx, fmt.Sprintf("%q isn't somewhere a payment can go. Recipients are G… or C… addresses.", address))
 		}
@@ -424,7 +451,11 @@ func (s *Service) createTreasury(ctx context.Context, r *request) error {
 	}
 
 	if _, ok := args["alone"]; ok {
-		return s.createGuarded(ctx, r, label, args, recipients)
+		return s.createGuarded(ctx, r, label, args, recipients, beyond)
+	}
+	if len(beyond) > 0 {
+		return r.reply(ctx, "Only a treasury with alone: can pay an address on another chain. "+
+			"Try: /create-treasury "+label+" alone:500 together:2 recipients:"+beyond[0])
 	}
 	for _, key := range []string{"together", "asset"} {
 		if _, ok := args[key]; ok {
@@ -670,6 +701,18 @@ type asked struct {
 	asset  txnbuild.Asset
 	to     string
 	memo   string
+	// beyond says to is on another chain, and then there is no asset: it is
+	// USDC, which is all that goes there.
+	beyond bool
+}
+
+// notOnThatChain says what is wrong with an address on another chain.
+func (s *Service) notOnThatChain(ctx context.Context, r *request, err error) error {
+	var refused *crosschain.RefusalError
+	if errors.As(err, &refused) {
+		return r.reply(ctx, sentence(refused.Reason))
+	}
+	return err
 }
 
 // heldPayment reads /pay for a treasury at a C-address. ok is false when the
@@ -693,6 +736,19 @@ func (s *Service) heldPayment(ctx context.Context, r *request, treasury store.Tr
 	}
 	if amount <= 0 {
 		return asked{}, false, r.reply(ctx, "A payment has to be for more than nothing.")
+	}
+	if _, _, elsewhere := crosschain.Split(destination); elsewhere {
+		if _, err := crosschain.Parse(destination); err != nil {
+			return asked{}, false, s.notOnThatChain(ctx, r, err)
+		}
+		if treasury.Kind != store.TreasuryGuarded {
+			return asked{}, false, r.reply(ctx, fmt.Sprintf(
+				"%s can't pay another chain. A treasury made with alone: and recipients: there can.", treasuryName(treasury)))
+		}
+		if code := extra["asset"]; code != "" && !strings.EqualFold(code, "USDC") {
+			return asked{}, false, r.reply(ctx, "Only USDC can be sent to another chain.")
+		}
+		return asked{amount: amount, to: destination, beyond: true, memo: args["memo"]}, true, nil
 	}
 	if !payable(destination) {
 		saved, found, err := s.savedRecipient(ctx, r, destination)
@@ -1204,7 +1260,7 @@ func (s *Service) daoTreasuryCommands() []*command {
 				{Name: "timelock", Description: "How long a passed proposal waits, e.g. 1d", Type: chat.OptString},
 				{Name: "quorum", Description: "Per cent of voting weight that must vote", Type: chat.OptString},
 				{Name: "approval", Description: "Per cent of those voting that must agree", Type: chat.OptString},
-				{Name: "recipients", Description: "Addresses it may pay from the start, comma separated", Type: chat.OptString},
+				{Name: "recipients", Description: "Addresses it may pay, comma separated. With alone: base:0x… too", Type: chat.OptString},
 				{Name: "alone", Description: "What one member may pay in a day without the others", Type: chat.OptString},
 				{Name: "together", Description: "With alone: how many must sign for anything more", Type: chat.OptString},
 				{Name: "asset", Description: "With alone: the asset it is in", Type: chat.OptString},

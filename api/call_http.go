@@ -127,6 +127,21 @@ func (s *Server) handleCallSubmit(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// handleCallDelivery says where a payment to another chain has got to, for the
+// page that sent it.
+func (s *Server) handleCallDelivery(w http.ResponseWriter, r *http.Request) {
+	scope, hash, ok := s.authorise(w, r)
+	if !ok {
+		return
+	}
+	at, err := s.svc.CallDelivery(r.Context(), scope, hash)
+	if err != nil {
+		s.writeError(w, r, err)
+		return
+	}
+	s.writeJSON(w, r, http.StatusOK, at)
+}
+
 // sameTransaction reports whether two envelopes carry the same transaction,
 // whatever signatures each has.
 func sameTransaction(issued, signed, networkPassphrase string) bool {

@@ -193,6 +193,7 @@ func (c *ContractTreasuryConfig) shared() ([]sharedEntry, error) {
 		for _, hash := range g.PolicyCode {
 			code("a guarded treasury's policy code", hash)
 		}
+		instance("the bridge policy", g.Policies.Bridge)
 		instance("the payee policy", g.Policies.Payees)
 		instance("the spending policy", g.Policies.Spending)
 		instance("the threshold policy", g.Policies.Threshold)

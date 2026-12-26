@@ -8,6 +8,7 @@ import (
 	"github.com/stelfin/stelfin/api"
 	"github.com/stelfin/stelfin/chat"
 	"github.com/stelfin/stelfin/contracts/smartaccount"
+	"github.com/stelfin/stelfin/crosschain"
 	"github.com/stelfin/stelfin/internal/money"
 	"github.com/stelfin/stelfin/ledger/store"
 )
@@ -47,7 +48,7 @@ func (s *Service) signatories(ctx context.Context, r *request) (wallets []string
 
 // createGuarded makes a treasury whose rules the network applies.
 func (s *Service) createGuarded(
-	ctx context.Context, r *request, label string, args map[string]string, recipients []string,
+	ctx context.Context, r *request, label string, args map[string]string, recipients, beyond []string,
 ) error {
 	for _, key := range []string{"voting", "timelock", "quorum", "approval"} {
 		if _, ok := args[key]; ok {
@@ -89,7 +90,7 @@ func (s *Service) createGuarded(
 	}
 	state, err := s.sender.CreateGuardedTreasury(ctx, r.scope, api.CreateGuardedParams{
 		Label: label, Members: wallets, Together: together, Alone: alone, Asset: asset,
-		Payees: recipients, By: identity,
+		Payees: recipients, Beyond: beyond, By: identity,
 	})
 	if handled, failed := s.refusedOnChain(ctx, r, store.Treasury{Label: label}, err); handled || failed != nil {
 		return failed
@@ -142,12 +143,15 @@ func (s *Service) describeGuarded(state *api.GuardedState) string {
 		switch {
 		case !rule.Listed:
 			b.WriteString(", to anybody.")
-		case len(rule.Payees) == 0:
+		case len(rule.Payees)+len(rule.Beyond) == 0:
 			b.WriteString(", and at present to nobody.")
 		default:
 			b.WriteString(", and only to:")
 			for _, to := range rule.Payees {
 				fmt.Fprintf(&b, "\n· %s", to)
+			}
+			for _, to := range rule.Beyond {
+				fmt.Fprintf(&b, "\n· %s (on %s)", crosschain.Display(to), crosschain.ChainName(to.Domain))
 			}
 		}
 		fmt.Fprintf(&b, "\nLeft of that now: %s %s.", left.Display(), name)
@@ -187,6 +191,9 @@ func (s *Service) payFromGuarded(ctx context.Context, r *request, treasury store
 			"A payment from %s can't carry a memo, so I haven't built that. Leave it out and ask again.",
 			treasuryName(treasury)))
 	}
+	if p.beyond {
+		return s.sendFromGuarded(ctx, r, treasury, p)
+	}
 	prepared, err := s.sender.PayGuarded(ctx, r.scope, treasury, r.member, p.asset, p.to, p.amount)
 	if handled, failed := s.refusedOnChain(ctx, r, treasury, err); handled || failed != nil {
 		return failed
@@ -194,6 +201,19 @@ func (s *Service) payFromGuarded(ctx context.Context, r *request, treasury store
 	return s.callLink(ctx, r, prepared,
 		fmt.Sprintf("To pay %s from %s to\n%s", p.amount.Display(), treasuryName(treasury), p.to),
 		"\n\nIts rules let you make this one alone, and the network checks them again when it is sent.")
+}
+
+// sendFromGuarded builds a payment to another chain.
+func (s *Service) sendFromGuarded(ctx context.Context, r *request, treasury store.Treasury, p asked) error {
+	sent, err := s.sender.SendGuarded(ctx, r.scope, treasury, r.member, p.to, p.amount)
+	if handled, failed := s.refusedOnChain(ctx, r, treasury, err); handled || failed != nil {
+		return failed
+	}
+	return s.callLink(ctx, r, sent.PreparedCall,
+		fmt.Sprintf("To send %s USDC from %s to\n%s\n\nThe bridge and delivery cost up to %s of it, so about %s arrives.",
+			p.amount.Display(), treasuryName(treasury), p.to, sent.Fee.Display(), sent.Arrives.Display()),
+		"\n\nIts rules let you make this one alone, and the network checks them again when it is sent. "+
+			"It can't be called back once it is. The page tells you when it arrives.")
 }
 
 // guardRefusalText is what a guarded treasury's refusal means to the person who
