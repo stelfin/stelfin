@@ -6,6 +6,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/stelfin/stelfin/crosschain"
+
 	"github.com/stellar/go-stellar-sdk/txnbuild"
 )
 
@@ -125,6 +127,24 @@ func (s *Server) handleCallSubmit(w http.ResponseWriter, r *http.Request) {
 		"function": res.Function,
 		"proposal": res.Proposal,
 	})
+}
+
+// handleCallDelivery says where payments to other chains have got to, for the
+// page that sent them.
+func (s *Server) handleCallDelivery(w http.ResponseWriter, r *http.Request) {
+	scope, hash, ok := s.authorise(w, r)
+	if !ok {
+		return
+	}
+	at, err := s.svc.CallDelivery(r.Context(), scope, hash)
+	if err != nil {
+		s.writeError(w, r, err)
+		return
+	}
+	if at == nil {
+		at = []crosschain.Delivery{}
+	}
+	s.writeJSON(w, r, http.StatusOK, map[string]any{"payments": at})
 }
 
 // sameTransaction reports whether two envelopes carry the same transaction,

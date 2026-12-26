@@ -138,6 +138,18 @@ Boundary between external Stellar infrastructure (`STELFIN_HORIZON_URL`, `STELFI
 
 ---
 
+### B5a — The Cross-Chain Helper, Xebra's Bridge & Circle
+
+Boundary between `crosschain/helper` (Xebra's SDK, Circle's fee and delivery API) and `crosschain/`, `api/`.
+
+| STRIDE | Threat | Control | Enforcing Code & Tests |
+|---|---|---|---|
+| **T** / **S** Redirected payment | A compromised helper, or a package it depends on, encodes a request to another address, chain or amount, or with a ruinous fee. | The helper holds no key. The request is read back field by field, the bridge's address comes from the policy on chain, the signing page reads the calls that move the money for itself, and `bridge-policy` refuses an unlisted recipient or an amount over the limit on the network. | `crosschain/crosschain.go` (`readRequest`), `crosschain/crosschain_test.go` (`TestTheHelpersRequestIsReadBack`), `api/guarded.go` (`SendGuarded`), `web/static/treasury.js` (`sentAway`), `contracts/accounts/bridge-policy/src/lib.rs`, `e2e/crosschain_test.go` |
+| **E** Extra authority | A payment to another chain asks the treasury to authorise calls beyond it. | At most four calls for each payment, and one more for a batch. Each is checked by the policy, and by the page against the request it belongs to. | `settlement/smartcall.go` (`MaxCalls`), `api/guarded_test.go` (`TestAPaymentToAnotherChainIsBuiltUnderItsRule`, `TestSeveralPaymentsToOtherChainsAreOneCall`), `web/static/treasury.test.js` |
+| **S** Misnamed asset | A token contract calls itself USDC, or a well-known issuer's asset, to have a rule or a payment read as something it is not. | The name is used only when the asset it names has a contract at that same address. The signing page works that out for itself. | `api/guarded.go` (`namedToken`), `api/guarded_test.go` (`TestATreasurysOtherAssetsAreNamed`), `web/static/treasury.js` (`tokens`) |
+| **D** A batch that only simulates | A batch publishes more events than the network allows, passes simulation, and fails after it was signed. | The bytes are counted before anybody is asked to sign. A failed one moves nothing. | `settlement/smartcall.go` (`ErrTooManyEvents`), `settlement/smartcall_test.go` (`TestASmartCallThatPublishesTooMuchIsNotBuilt`) |
+| **R** False delivery | The helper or Circle says a payment arrived when it did not. | Not prevented. It is reported as Circle's word, with a link to the transaction on the other chain, and nothing else depends on it. | `api/guarded.go` (`CallDelivery`) |
+
 ### B6 — Connector Egress, Sealed Credentials & Remote Responses
 
 Boundary between stelfin (`api/connectors.go`, `connector/`, `connector/egress/`, `connector/mcpclient/`, `connector/sheets/`, `connector/webhook/`) and org-registered external endpoints.
@@ -185,7 +197,7 @@ Each risk below is a settled decision or stated limit already documented in [doc
    - Payee matching checks exact `G...` addresses; a muxed `M...` address does not match its underlying `G...` entry and is treated as unlisted.
    - `/limits` is set by an admin alone (without signer signatures) and caps what stelfin puts to signers; `/invoke` calls (`STELFIN_CONTRACT_CALLS`) are not bounded by spend ceilings or payee lists and instead require `/contract allow` by an admin.
 2. **Short-lived bearer links** ([docs/architecture.md — Smaller things, each reachable today](architecture.md#smaller-things-each-reachable-today)):
-   - Every signing/download link carries a short-lived bearer token in its URL fragment (15 minutes for `/statement`, 10 minutes for `/confirm` and `/call`, 2 minutes for `/enroll`), delivered ephemerally/via DM with link previews suppressed. Within its window, whoever holds a statement link can download the CSV (though `/statement` re-checks on every fetch that the requester is still an admin); payment, call, reclaim, and link actions still require valid wallet signatures.
+   - Every signing/download link carries a short-lived bearer token in its URL fragment (15 minutes for `/statement`, 10 minutes for `/confirm` and `/call`, except that a `/call` link for a payment to another chain has to be signed within 4 and then shows its delivery for an hour, 2 minutes for `/enroll`), delivered ephemerally/via DM with link previews suppressed. Within its window, whoever holds a statement link can download the CSV (though `/statement` re-checks on every fetch that the requester is still an admin); payment, call, reclaim, and link actions still require valid wallet signatures.
 3. **Operator / relay key in an environment variable on testnet** ([docs/architecture.md — Settled decisions](architecture.md#settled-decisions), [.env.example](../.env.example)):
    - Reading `STELFIN_TREASURY_SEED` (and optional `STELFIN_RELAY_SEED`) from the environment is accepted on testnet and refused on `public` without explicit `STELFIN_MAINNET_ACK` plus deployment ceilings (`STELFIN_MAX_PAYMENT`, `STELFIN_MAX_DAILY`). Mainnet operation expects a remote KMS/HSM behind `signer.Signer` callbacks. `STELFIN_WEBAUTH_SEED` stays a process seed because `txnbuild.BuildChallengeTx` takes a seed, which is acceptable because that key holds no funds and controls nothing.
 4. **In-process connector rate limiter and relay serialization** ([docs/architecture.md — Smaller gaps, each stated where it lives](architecture.md#smaller-gaps-each-stated-where-it-lives), `connector/rate.go`, `api/daotreasury.go`):
@@ -200,6 +212,10 @@ Each risk below is a settled decision or stated limit already documented in [doc
    - The double-entry ledger begins watching when an address is linked (`TxOpening` records pre-existing balance on first spend), omits external counterparty addresses and memos from CSV statements (recording transaction hashes), and books a linked member wallet in the first workspace that linked it.
    - Contract treasuries display only XLM and the deployment's configured asset, do not automatically restore archived state (`ErrArchivedState`), and rely on live simulation rather than ingesting governance events (`proposed`, `voted`, `decided`) into the double-entry ledger.
    - Free-tier deployment sleep (15m idle / ~13s wake exceeding Discord's 3s limit unless pinged via `/health`) and periodic testnet resets are operational assumptions.
+8. **Payments to other chains rest on contracts stelfin does not control** ([docs/architecture.md — On chain, for a smart-account treasury](architecture.md#on-chain-for-a-smart-account-treasury)):
+   - They go through Xebra's bridge contract, or several at once through its batch router, and Circle's CCTP. Neither of Xebra's two contracts has been audited. The bridge's owner can pause it and change its fees up to its own caps. The router has no owner and holds nothing. None of them can send money to an address the treasury does not list.
+   - A member the rule trusts could pay the bridge's own contract, up to the limit, and send nothing on. The limit bounds that and nothing returns it.
+   - Nobody can check that a listed address belongs to who the group thinks it does, and a payment to a wrong one is not refunded.
 
 ---
 

@@ -12,7 +12,7 @@ import (
 func TestManifestNamesEveryContract(t *testing.T) {
 	got := Names()
 	want := []string{
-		ConnectorRegistry, DAOTreasury, PayeePolicy, SpendingPolicy, ThresholdPolicy, TreasuryAccount,
+		BridgePolicy, ConnectorRegistry, DAOTreasury, PayeePolicy, SpendingPolicy, ThresholdPolicy, TreasuryAccount,
 	}
 	if !slices.Equal(got, want) {
 		t.Fatalf("Names() = %v", got)

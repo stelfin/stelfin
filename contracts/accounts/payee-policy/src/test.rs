@@ -581,6 +581,8 @@ impl Treasury {
         let members = addresses(e, 2);
         // Created without rules of its own, and given this one afterwards.
         let deployed = Policies {
+            // For rules with addresses on other chains, which this has none of.
+            bridge: policy.clone(),
             payees: policy.clone(),
             spending: limit.clone(),
             threshold: threshold.clone(),

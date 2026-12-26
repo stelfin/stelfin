@@ -49,3 +49,6 @@ go.work.sum
 
 # Written by `E2E_HOLD=… make e2e`: links and throwaway testnet keys.
 /e2e/e2e-hold.txt
+
+# The cross-chain helper's npm packages.
+/crosschain/helper/node_modules/

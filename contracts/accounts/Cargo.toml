@@ -5,7 +5,7 @@
 # deployed and have not changed. See README.md beside this file.
 [workspace]
 resolver = "2"
-members = ["payee-policy", "spending-policy", "threshold-policy", "treasury-account"]
+members = ["bridge-policy", "payee-policy", "spending-policy", "threshold-policy", "treasury-account"]
 
 [workspace.package]
 version = "0.1.0"
@@ -19,6 +19,7 @@ repository = "https://github.com/ezedike-evan/stelfin"
 # byte of generated code would turn that check red.
 soroban-sdk = "=28.0.0"
 stellar-accounts = "=0.8.0"
+bridge-policy = { path = "bridge-policy" }
 payee-policy = { path = "payee-policy" }
 spending-policy = { path = "spending-policy" }
 threshold-policy = { path = "threshold-policy" }

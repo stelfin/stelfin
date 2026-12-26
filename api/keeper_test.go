@@ -183,12 +183,13 @@ func TestWhatGuardedTreasuriesShareIsKeptAlive(t *testing.T) {
 		f.net.left[encoded] = keepFloor - 1
 	}
 	report, err := f.svc.KeepContractsAlive(context.Background())
-	if err != nil || len(report) != 3 {
+	if err != nil || len(report) != 4 {
 		t.Fatalf("report %+v, %v", report, err)
 	}
-	if report[0].What != "the payee policy" || report[0].Now != keepTarget ||
-		report[1].What != "the spending policy" || report[1].Problem == "" ||
-		report[2].What != "the threshold policy" || report[2].Now != keepTarget {
+	if report[0].What != "the bridge policy" || report[0].Problem == "" ||
+		report[1].What != "the payee policy" || report[1].Now != keepTarget ||
+		report[2].What != "the spending policy" || report[2].Problem == "" ||
+		report[3].What != "the threshold policy" || report[3].Now != keepTarget {
 		t.Errorf("report %+v", report)
 	}
 }

@@ -9,6 +9,7 @@ import (
 
 	"github.com/stelfin/stelfin/api"
 	"github.com/stelfin/stelfin/contracts"
+	"github.com/stelfin/stelfin/crosschain"
 	"github.com/stelfin/stelfin/internal/config"
 	"github.com/stelfin/stelfin/signer"
 )
@@ -62,6 +63,16 @@ func contractTreasuriesFor(
 	} else if err != nil {
 		return nil, err
 	}
+	if cfg.CrosschainURL != "" {
+		if guarded == nil {
+			return nil, errors.New("app: STELFIN_CROSSCHAIN_URL is set, and the contracts that pay other chains " +
+				"are not on this network")
+		}
+		if guarded.Crosschain, err = crosschain.New(cfg.CrosschainURL); err != nil {
+			return nil, err
+		}
+		log.Info("treasuries can pay other chains", "chains", crosschain.Names())
+	}
 	log.Info("treasuries held by a contract are available",
 		"wasm_hash", deployment.WasmHash, "relay", relayAddress,
 		"relay_is_operator", relayAddress == operatorAddress)
@@ -84,6 +95,7 @@ func guardedTreasuriesFor(network string) (*api.GuardedConfig, error) {
 	}
 	out := &api.GuardedConfig{WasmHash: account.WasmHash}
 	for name, at := range map[string]*string{
+		contracts.BridgePolicy:    &out.Policies.Bridge,
 		contracts.PayeePolicy:     &out.Policies.Payees,
 		contracts.SpendingPolicy:  &out.Policies.Spending,
 		contracts.ThresholdPolicy: &out.Policies.Threshold,

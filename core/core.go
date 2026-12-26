@@ -86,6 +86,9 @@ type Sender interface {
 	GuardedTreasuryState(ctx context.Context, scope api.Scope, treasury store.Treasury) (*api.GuardedState, error)
 	PayGuarded(ctx context.Context, scope api.Scope, treasury store.Treasury, member store.Member,
 		asset txnbuild.Asset, to string, amount money.Stroops) (*api.PreparedCall, error)
+	SendGuarded(ctx context.Context, scope api.Scope, treasury store.Treasury, member store.Member,
+		payments []api.Outgoing) (*api.SentBeyond, error)
+	GuardedAsset(ctx context.Context, scope api.Scope, treasury store.Treasury, text string) (txnbuild.Asset, error)
 	ChainProposals(ctx context.Context, scope api.Scope, treasury store.Treasury, limit int) ([]api.ChainProposal, error)
 	ChainProposalByID(ctx context.Context, scope api.Scope, treasury store.Treasury, id uint32) (*api.ChainProposal, error)
 	ProposeOnChain(ctx context.Context, scope api.Scope, treasury store.Treasury, member store.Member,

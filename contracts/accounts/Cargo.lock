@@ -230,6 +230,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "bridge-policy"
+version = "0.1.0"
+dependencies = [
+ "soroban-sdk",
+ "stellar-accounts",
+]
+
+[[package]]
 name = "bs58"
 version = "0.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1960,6 +1968,7 @@ checksum = "fd3ca314f692efd6c868f8408f53fe444634a845f96c028b97d35f6a1f79f0ee"
 name = "treasury-account"
 version = "0.1.0"
 dependencies = [
+ "bridge-policy",
  "payee-policy",
  "soroban-sdk",
  "spending-policy",

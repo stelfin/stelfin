@@ -17,6 +17,7 @@ stellar-accounts = { workspace = true }
 
 [dev-dependencies]
 soroban-sdk = { workspace = true, features = ["testutils"] }
+bridge-policy = { workspace = true }
 payee-policy = { workspace = true }
 spending-policy = { workspace = true }
 threshold-policy = { workspace = true }

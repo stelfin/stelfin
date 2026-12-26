@@ -65,6 +65,23 @@ demo-treasury: ## Create a guarded treasury on live testnet, pay from it, then t
 	STELFIN_DEMO_RECORD=$(CURDIR)/docs/evidence/guarded-treasury.json \
 		$(GO) test -tags=e2e ./e2e/ -run TestGuardedTreasuryEndToEnd -count=1 -v -timeout 10m
 
+.PHONY: crosschain-deps
+crosschain-deps: ## Install what the cross-chain helper runs on: Xebra's SDK and Stellar's
+	@cd crosschain/helper && npm ci --no-audit --no-fund --silent
+
+.PHONY: crosschain-helper
+crosschain-helper: crosschain-deps ## Run the helper that prices payments to other chains, on 127.0.0.1:8090
+	@cd crosschain/helper && $(NODE) main.mjs
+
+.PHONY: test-crosschain
+test-crosschain: crosschain-deps ## Test the cross-chain helper
+	@cd crosschain/helper && $(NODE) --test
+
+.PHONY: demo-crosschain
+demo-crosschain: crosschain-deps ## Pay from a treasury on live testnet to five other chains, then try to send it elsewhere
+	STELFIN_DEMO_RECORD=$(CURDIR)/docs/evidence/crosschain-treasury.json \
+		$(GO) test -tags=e2e ./e2e/ -run TestCrosschainTreasuryEndToEnd -count=1 -v -timeout 12m
+
 .PHONY: e2e-browser
 e2e-browser: ## The same flow, with every signing page walked in headless Chrome
 	@GO=$(GO) NODE=$(NODE) ./e2e/browser/run.sh

@@ -388,9 +388,199 @@
         // How many values it is for, and whether they are the call's own.
         count: call.args().length,
         same: hex(call.args()) === made,
+        // The parts of any list among them, each to be matched with a call
+        // under this one.
+        lists: call.args().map((v) => (v.switch().name === "scvVec" ? (v.vec() || []).map((item) => item.toXDR("hex")) : null)),
         under: root.subInvocations().length,
+        calls: root.subInvocations().map(beneath),
       };
     });
+  }
+
+  // One call under an authorisation, with its values as plain ones: an address
+  // is text, bytes are bytes, and every whole number wider than 32 bits is a
+  // BigInt.
+  function beneath(invocation) {
+    const fn = invocation.function();
+    if (fn.switch().name !== "sorobanAuthorizedFunctionTypeContractFn") {
+      throw new Refused("it authorises something other than a call to a contract");
+    }
+    const call = fn.contractFn();
+    return {
+      contract: StellarSdk.Address.fromScAddress(call.contractAddress()).toString(),
+      name: call.functionName().toString(),
+      args: call.args().map((v) => StellarSdk.scValToNative(v)),
+      hex: call.args().map((v) => v.toXDR("hex")).join(),
+      under: invocation.subInvocations().length,
+      calls: invocation.subInvocations().map(beneath),
+    };
+  }
+
+  // The bridge a treasury's rules send through, Circle's contract that it burns
+  // with, and the contract that calls the bridge once for each of several
+  // payments. They are what contracts/deployments.json says the bridge policy
+  // was created with, which treasury.test.js checks.
+  const ROUTE = {
+    batcher: "CC7ZLBD534WFN7RZRWAAIA6SR5JYX26IANGWQIEPITCTRJPB3P3FYIS5",
+    bridge: "CBKBCGWRTE2LGLSJZV33GVAX5GI3ESSZLUCIZL2UTPCTWFIERJIXIFFG",
+    messenger: "CDNG7HXAPBWICI2E3AUBP3YZWZELJLYSB6F5CC7WLDTLTHVM74SLRTHP",
+  };
+
+  // Circle's numbers for the chains, as crosschain/crosschain.go has them.
+  const CHAINS = { 1: "Avalanche", 2: "Optimism", 6: "Base", 7: "Polygon", 26: "Arc" };
+
+  // Circle's instruction to deliver on the other chain, and nothing else.
+  const FORWARD = "636374702d666f7277617264" + "0".repeat(40);
+
+  // Payments out of a treasury to addresses on other chains, or null when this
+  // is not that.
+  //
+  // One is a call to the bridge. Several are a call to the batcher, which is
+  // given the same requests in a list and calls the bridge with each. What the
+  // treasury authorises has to be those calls and no others, in that order.
+  function sentAway(op, d, expected, tokens) {
+    const contract = field(op, "contract");
+    if (contract !== ROUTE.bridge && contract !== ROUTE.batcher) return null;
+    const batch = contract === ROUTE.batcher;
+    const name = batch ? "batch" : "bridge";
+    if (field(op, "function") !== name || field(op, "arguments") !== (batch ? "2" : "1")) {
+      throw new Refused("it asks the bridge for something other than a payment");
+    }
+
+    const list = expected.approvals || [];
+    if (list.length !== 2 || field(op, "authorizations") !== "2") {
+      throw new Refused("a payment from this treasury is authorised by the treasury and by you, and this is not");
+    }
+    const [account, you] = list;
+    if (account.who !== expected.treasury || account.contract !== contract || account.name !== name || !account.same) {
+      throw new Refused("what the treasury authorises is not this payment");
+    }
+    onlyTheCheck(you, expected);
+
+    let payments;
+    if (batch) {
+      if (address(parse(field(op, "arg 0")), "the payer") !== expected.treasury) {
+        throw new Refused("it is not paid by this treasury");
+      }
+      const requests = parse(field(op, "arg 1"));
+      if (requests.type !== "vec" || requests.items.length < 2) throw new Refused("it is not a list of payments");
+      if (account.calls.length !== requests.items.length) throw notPart();
+      payments = requests.items.map((request, i) => {
+        const call = account.calls[i];
+        if (call.contract !== ROUTE.bridge || call.name !== "bridge" || call.hex !== account.lists[1][i]) throw notPart();
+        return onePayment(request, call.calls, expected, tokens);
+      });
+      const who = new Set(payments.map((p) => p.domain + ":" + p.to));
+      if (who.size !== payments.length) throw new Refused("it pays the same address twice");
+      if (payments.some((p) => p.token !== payments[0].token)) throw new Refused("it pays in more than one token");
+    } else {
+      payments = [onePayment(parse(field(op, "arg 0")), account.calls, expected, tokens)];
+    }
+
+    const { token } = payments[0];
+    const code = tokens[token].split(" ")[0];
+    const total = (what) => payments.reduce((sum, p) => sum + p[what], 0n);
+    const chains = [...new Set(payments.map((p) => p.chain))];
+    const where = chains.length === 1 ? chains[0] : chains.slice(0, -1).join(", ") + " and " + chains[chains.length - 1];
+    const fees = { label: "Fees", value: "up to " + units(total("fees")) + " " + code, note: "the bridge's, and Circle's for delivering it" };
+    const named = { label: "Token", value: token, note: tokenName(token, tokens), code: true };
+    const once = " The network checks it against the treasury's own rules when it is sent, and refuses it if they do not let one member pay this. Once sent it cannot be called back.";
+    return {
+      kind: "send",
+      where,
+      payments: payments.map((p) => ({ chain: p.chain, domain: Number(p.domain), to: p.to, sum: units(p.sum) + " " + code })),
+      heading: batch ? "Send " + payments.length + " payments to " + where : "Send to " + where,
+      what: batch
+        ? "It makes all of these payments out of the treasury now, on your signature alone. The network checks each one against the treasury's own rules when it is sent. If they do not let one member make any of them, none is made. Once sent they cannot be called back."
+        : "It pays out of the treasury now, on your signature alone, to an address on " + where + "." + once,
+      rows: batch
+        ? [
+            ...payments.map((p) => ({
+              label: units(p.sum) + " " + code + " to",
+              value: p.to,
+              note: "on " + p.chain + ", where about " + units(p.arrives) + " arrives",
+              code: true,
+            })),
+            { label: "In all", value: units(total("sum")) + " " + code },
+            fees,
+            named,
+          ]
+        : [
+            { label: "Send", value: units(payments[0].sum) + " " + code },
+            { label: "To", value: payments[0].to, note: "on " + where, code: true },
+            fees,
+            { label: "Arrives", value: "about " + units(payments[0].arrives) + " " + code },
+            named,
+          ],
+      treasury: expected.treasury,
+      function: name,
+    };
+  }
+
+  const notPart = () => new Refused("the treasury authorises something that is not part of this payment");
+
+  // One payment through the bridge, read out of its request.
+  //
+  // The request says where the money goes. What moves it is what the treasury
+  // authorises under that call: a fee to the bridge, an allowance to Circle's
+  // contract, and the burn there. So each of those is read as well, and has to
+  // be the same payment.
+  function onePayment(request, calls, expected, tokens) {
+    const { bridge, messenger } = ROUTE;
+    const r = struct(request, [
+      "amount", "approval_expiration_ledger", "deadline", "destination_domain", "max_fee", "max_wrapper_fee",
+      "min_finality_threshold", "mint_recipient", "recipient_needs_account", "recipient_owner", "user",
+    ], "the payment");
+    if (address(r.user, "the payer") !== expected.treasury) throw new Refused("it is not paid by this treasury");
+    const sum = amount(r.amount, "the amount");
+    const most = amount(r.max_wrapper_fee, "the fee");
+    const domain = whole(r.destination_domain, "u32", "the chain").toString();
+    const to = as(r.mint_recipient, "bytes", "the recipient");
+    if (sum <= 0n) throw new Refused("it pays nothing");
+    if (!Object.prototype.hasOwnProperty.call(CHAINS, domain)) throw new Refused("it goes to a chain this page does not know");
+    if (!/^0{24}[0-9a-f]{40}$/.test(to) || /^0+$/.test(to)) throw new Refused("the recipient is not an address on that chain");
+    if (flag(r.recipient_needs_account, "opening an account")) throw new Refused("it asks for an account to be opened");
+    if (most < 0n || most * 5n > sum) throw new Refused("more than a fifth of it could go in fees");
+
+    const hex = (bytes) => Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+    const seen = {};
+    for (const call of calls) {
+      const a = call.args;
+      if (call.under !== 0 || seen[call.name]) throw notPart();
+      seen[call.name] = call;
+      const known = Object.prototype.hasOwnProperty.call(tokens, call.contract);
+      if (call.name === "transfer" && known && a.length === 3) {
+        if (a[0] !== expected.treasury || a[1] !== bridge || a[2] < 0n || a[2] > most) throw notPart();
+      } else if (call.name === "approve" && known && a.length === 4) {
+        if (a[0] !== expected.treasury || a[1] !== messenger || a[2] > sum) throw notPart();
+      } else if (call.name === "deposit_for_burn_with_hook" && call.contract === messenger && a.length === 9) {
+        if (a[0] !== expected.treasury || String(a[2]) !== domain || hex(a[3]) !== to || !/^0{64}$/.test(hex(a[5])) ||
+            hex(a[8]) !== FORWARD) throw notPart();
+      } else {
+        throw notPart();
+      }
+    }
+    const burn = seen.deposit_for_burn_with_hook;
+    if (!burn) throw new Refused("the treasury authorises nothing that sends the money");
+    const token = burn.args[4];
+    if (!Object.prototype.hasOwnProperty.call(tokens, token) ||
+        [seen.transfer, seen.approve].some((call) => call && call.contract !== token)) {
+      throw new Refused("it pays in a token this page does not know");
+    }
+    const [burned, delivery] = [burn.args[1], burn.args[6]];
+    const kept = seen.transfer ? seen.transfer.args[2] : 0n;
+    if (burned <= 0n || delivery < 0n || kept + burned > sum || kept + delivery > most) throw notPart();
+    return {
+      domain, chain: CHAINS[domain], to: "0x" + to.slice(24), sum, fees: kept + delivery, arrives: burned - delivery, token,
+    };
+  }
+
+  // The member's own entry, which has to be the treasury's check and no more.
+  function onlyTheCheck(you, expected) {
+    if (you.who !== SOURCE || you.contract !== expected.treasury || you.name !== "__check_auth" ||
+        you.count !== 1 || you.under !== 0) {
+      throw new Refused("it asks you to authorise more than this payment");
+    }
   }
 
   // A payment out of a treasury held by a smart account, or null when this is
@@ -419,10 +609,7 @@
         !account.same || account.under !== 0) {
       throw new Refused("what the treasury authorises is not this payment");
     }
-    if (you.who !== SOURCE || you.contract !== expected.treasury || you.name !== "__check_auth" ||
-        you.count !== 1 || you.under !== 0) {
-      throw new Refused("it asks you to authorise more than this payment");
-    }
+    onlyTheCheck(you, expected);
     const sum = amount(args[2], "the amount");
     if (sum <= 0n) throw new Refused("it pays nothing");
     return {
@@ -461,6 +648,8 @@
     const tokens = expected.tokens || {};
     const guarded = guardedPayment(op, d, expected, tokens);
     if (guarded !== null) return guarded;
+    const away = sentAway(op, d, expected, tokens);
+    if (away !== null) return away;
 
     // Who is being asked to authorise it. Only the account sending it: an
     // entry in anybody else's name is that somebody's authority, riding along.
@@ -556,5 +745,5 @@
   // both pages' interpreters, rather than a second that could drift from it.
   const readers = { as, address, whole, amount, struct };
 
-  return { read, approvals, parse, tokens, noteCommitment, units, readers, Refused, NOTE_DOMAIN };
+  return { read, approvals, ROUTE, CHAINS, parse, tokens, noteCommitment, units, readers, Refused, NOTE_DOMAIN };
 });

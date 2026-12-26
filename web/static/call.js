@@ -272,6 +272,12 @@
         heading = "Paid";
         lede = "The network checked it against the treasury's rules and paid it.";
         break;
+      case "send":
+        heading = "On its way to " + reading.where;
+        lede = reading.payments.length === 1
+          ? "The network checked it against the treasury's rules and sent it."
+          : "The network checked each payment against the treasury's rules and sent them all.";
+        break;
       case "deposit":
         heading = "Deposited";
         lede = "It is in the treasury. Run /balance in your chat to see it.";
@@ -285,6 +291,77 @@
     $("done").hidden = false;
     $("doneHeading").setAttribute("tabindex", "-1");
     $("doneHeading").focus();
+    if (reading.kind === "send") follow(reading);
+  }
+
+  // Payments to other chains have left the treasury and not yet arrived. This
+  // asks every few seconds until they have, and stops after a quarter of an
+  // hour, which is several times what it takes.
+  async function follow(reading) {
+    const { payments, where } = reading;
+    const many = payments.length > 1;
+    const said = $("delivery");
+    const list = $("deliveries");
+    said.hidden = false;
+    said.textContent = "Circle is delivering " + (many ? "them" : "it") +
+      ", which usually takes under a minute. You can leave this page: " + (many ? "they arrive" : "it arrives") + " either way.";
+
+    // One row for each of several. For one, the heading and the link say it.
+    const rows = many
+      ? payments.map((p) => {
+          row(list, p.sum + " to " + p.chain, "On its way");
+          return list.lastChild.querySelector("dd");
+        })
+      : [];
+    list.hidden = !many;
+
+    const states = payments.map(() => "waiting");
+    for (const until = Date.now() + 15 * 60 * 1000; Date.now() < until; ) {
+      await new Promise((next) => setTimeout(next, 4000));
+      let reports;
+      try {
+        reports = (await api("GET", "/v1/call/delivery")).payments;
+      } catch (_) {
+        // Not known, which is not news. It is asked again.
+        continue;
+      }
+      payments.forEach((p, i) => {
+        const at = reports.find((r) => r.domain === p.domain && r.address === p.to);
+        if (!at || at.state === states[i]) return;
+        states[i] = at.state;
+        const link = at.state === "arrived" && /^https:\/\//.test(at.link) ? at.link : "";
+        if (!many) {
+          if (link) {
+            $("arrived").href = link;
+            $("arrived").textContent = "See it arrive on " + p.chain;
+            $("arrivedLine").hidden = false;
+          }
+          return;
+        }
+        rows[i].textContent = at.state === "failed" ? "Not delivered" : link ? "" : "Arrived";
+        if (link) {
+          const a = document.createElement("a");
+          a.href = link;
+          a.target = "_blank";
+          a.rel = "noopener noreferrer";
+          a.textContent = "Arrived";
+          a.setAttribute("aria-label", "Arrived on " + p.chain + ": see it there");
+          rows[i].appendChild(a);
+        }
+      });
+      if (states.includes("waiting")) continue;
+      if (states.includes("failed")) {
+        const missed = payments.filter((_, i) => states[i] === "failed").map((p) => p.chain).join(", ");
+        said.textContent = "Circle could not deliver " + (many ? "the payment to " + missed : "it on " + missed) +
+          ". The money has left the treasury and is not lost: Circle's message can still be claimed there. Tell whoever runs stelfin for you.";
+        return;
+      }
+      $("doneHeading").textContent = "Arrived on " + where;
+      said.textContent = "Circle says " + (many ? "all of them have" : "it has") + " been paid out on " + where + ".";
+      return;
+    }
+    said.textContent = "Not everything has been reported as arrived yet. It has left the treasury. Look at the recipient's address on " +
+      where + " in a while.";
   }
 
   (async () => {

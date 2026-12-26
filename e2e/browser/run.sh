@@ -37,7 +37,7 @@ cleanup() {
 trap cleanup EXIT
 
 status=0
-"$NODE" "$(dirname "$0")/walk.mjs" "$hold" "$PORT" || status=$?
+DEVTOOLS_PORT="$PORT" "$NODE" "$(dirname "$0")/walk.mjs" "$hold" || status=$?
 if [ "$status" -ne 0 ] && [ -f "$hold.server.log" ]; then
 	echo "what the server logged while the pages were walked:" >&2
 	grep -E '"level":"(ERROR|WARN)"' "$hold.server.log" | grep -v 'webhook delivery refused' | tail -15 >&2 || true

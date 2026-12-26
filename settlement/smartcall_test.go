@@ -2,6 +2,7 @@ package settlement
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	protocol "github.com/stellar/go-stellar-sdk/protocols/rpc"
@@ -35,6 +36,8 @@ func (f *smartRPC) SimulateTransaction(
 	out := protocol.SimulateTransactionResponse{TransactionDataXDR: data, MinResourceFee: 100, LatestLedger: 900}
 	if !signed {
 		out.Results = []protocol.SimulateHostFunctionResult{{AuthXDR: &f.asks}}
+	} else {
+		out.EventsXDR = f.events
 	}
 	return out, err
 }
@@ -75,6 +78,35 @@ func TestASmartCallNeedsOnlyItsSendersSignature(t *testing.T) {
 	}
 	if len(got.Transaction.Signatures()) != 0 {
 		t.Error("it is signed already")
+	}
+}
+
+// Simulation runs a call that publishes too much, and the network refuses it.
+func TestASmartCallThatPublishesTooMuchIsNotBuilt(t *testing.T) {
+	event := func(kind xdr.ContractEventType, size int) string {
+		data := xdr.ScBytes(make([]byte, size))
+		out, err := xdr.MarshalBase64(xdr.DiagnosticEvent{Event: xdr.ContractEvent{Type: kind, Body: xdr.ContractEventBody{
+			V0: &xdr.ContractEventV0{Data: xdr.ScVal{Type: xdr.ScValTypeScvBytes, Bytes: &data}},
+		}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	req, rpc, c := smartCall(t, "")
+	half := event(xdr.ContractEventTypeContract, MaxEventBytes/2-100)
+	debug := event(xdr.ContractEventTypeDiagnostic, MaxEventBytes)
+	rpc.events = []string{half, debug, half}
+	got, err := c.PrepareSmartCall(context.Background(), req)
+	if err != nil {
+		t.Fatalf("within the cap: %v", err)
+	}
+	if n := got.Simulation.EventBytes; n <= MaxEventBytes-200 || n > MaxEventBytes {
+		t.Errorf("counted %d", n)
+	}
+	rpc.events = append(rpc.events, event(xdr.ContractEventTypeContract, 200))
+	if _, err := c.PrepareSmartCall(context.Background(), req); !errors.Is(err, ErrTooManyEvents) {
+		t.Errorf("over it: %v", err)
 	}
 }
 

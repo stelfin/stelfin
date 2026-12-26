@@ -106,6 +106,14 @@ type Config struct {
 	// either way, so what a leaked relay key costs is the fee money in it.
 	RelaySeed string
 
+	// CrosschainURL is where crosschain/helper answers, which prices and
+	// encodes payments to other chains with Xebra's SDK.
+	//
+	// Optional. Left empty, no treasury here can be given an address on another
+	// chain to pay. What the helper says is checked, so reaching it proves
+	// nothing about it, but it should still be reachable from here alone.
+	CrosschainURL string
+
 	// AssetCode and AssetIssuer identify the asset users transact in.
 	AssetCode   string
 	AssetIssuer string
@@ -296,6 +304,9 @@ func load(getenv func(string) string) (*Config, error) {
 
 		WebAuthSeed: strings.TrimSpace(getenv("STELFIN_WEBAUTH_SEED")),
 		RelaySeed:   strings.TrimSpace(getenv("STELFIN_RELAY_SEED")),
+
+		CrosschainURL: strings.TrimSpace(getenv("STELFIN_CROSSCHAIN_URL")),
+
 		AssetCode:   opt("STELFIN_ASSET_CODE", "USDC"),
 		AssetIssuer: req("STELFIN_ASSET_ISSUER"),
 

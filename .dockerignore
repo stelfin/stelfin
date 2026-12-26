@@ -16,3 +16,4 @@ contracts/accounts/target/
 contracts/*/test_snapshots/
 .dev/
 e2e/e2e-hold.txt
+crosschain/helper/node_modules/

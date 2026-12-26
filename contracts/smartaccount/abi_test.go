@@ -1,6 +1,7 @@
 package smartaccount
 
 import (
+	"bytes"
 	"encoding/hex"
 	"errors"
 	"os"
@@ -23,6 +24,7 @@ const (
 )
 
 var abiPolicies = Policies{
+	Bridge:    "CBKBCGWRTE2LGLSJZV33GVAX5GI3ESSZLUCIZL2UTPCTWFIERJIXIFFG",
 	Payees:    "CDHON2V7V53KHIIRMGOUJ3RA5W7QHICUNALT33VF6GNCQCPA26L2V4ZF",
 	Spending:  "CA5KDGHNBGWEKZ5YOSJEORZMPHHJRCSO3QZCENIU4OATF6LFUSFDJQ74",
 	Threshold: "CAYOUQNX5CTYZA32SF26EMH5SBPE4YMQ4WQMQTZAKSQS6Y5OBJAXRTIM",
@@ -81,7 +83,25 @@ func TestACompiledPolicyIsEncodedAsTheContractEncodesIt(t *testing.T) {
 	}
 	same("policies", at)
 
+	abroad := Recipient{Domain: 6, Address: [32]byte(bytes.Repeat([]byte{7}, 32))}
+	beyond := compiled(t, store.OutsideExtra, abiBen)
+	beyond[0].Beyond = []Recipient{abroad}
+	reach, err := AsReach(want["reach"])
+	if err != nil || reach.Token != abiAsset || reach.Threshold != 1 || !slices.Equal(reach.Payees, []string{abiBen}) ||
+		!slices.Equal(reach.Recipients, []Recipient{abroad}) {
+		t.Errorf("read the reach as %+v, %v", reach, err)
+	}
+	route, err := AsRoute(want["route"])
+	if err != nil || route != (Route{
+		Batcher:   "CC7ZLBD534WFN7RZRWAAIA6SR5JYX26IANGWQIEPITCTRJPB3P3FYIS5",
+		Bridge:    "CBKBCGWRTE2LGLSJZV33GVAX5GI3ESSZLUCIZL2UTPCTWFIERJIXIFFG",
+		Messenger: "CDNG7HXAPBWICI2E3AUBP3YZWZELJLYSB6F5CC7WLDTLTHVM74SLRTHP",
+	}) {
+		t.Errorf("read the route as %+v, %v", route, err)
+	}
+
 	for name, rules := range map[string][]Rule{
+		"rule_beyond": beyond,
 		"rule_open":   compiled(t, store.OutsideAllow),
 		"rule_listed": compiled(t, store.OutsideExtra, abiBen),
 	} {
@@ -107,6 +127,7 @@ func TestARuleTheConstructorCannotSayIsRefused(t *testing.T) {
 		"a signer left out": func(r *Rule) { r.Signers = r.Signers[:1] },
 		"another number":    func(r *Rule) { r.ID = 4 },
 		"every call":        func(r *Rule) { r.Scope = ScopeDefault },
+		"no list here":      func(r *Rule) { r.Beyond = []Recipient{{Domain: 6}} },
 	} {
 		rules := compiled(t, store.OutsideAllow)
 		change(&rules[0])

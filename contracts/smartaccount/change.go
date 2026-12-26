@@ -84,6 +84,11 @@ type Rule struct {
 	// contract is the asset they are about. Like Other, they narrow the rule.
 	Spending *SpendingLimit
 	Payees   *PayeeList
+	// Beyond are the addresses on other chains the rule may also pay, under the
+	// same limit. Only Constructor reads it. The account writes such a rule as a
+	// Default one whose only policy is bridge-policy, and ChangeRules sees that
+	// as a rule with a policy it does not know.
+	Beyond []Recipient
 	// Other are the rule's other policies, by address.
 	// Each narrows what the rule may authorise, so a rule with one is not
 	// trusted to change the rules.

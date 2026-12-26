@@ -8,6 +8,10 @@ import (
 	"math/big"
 	"net/http"
 	"slices"
+	"strings"
+	"time"
+
+	"golang.org/x/sync/errgroup"
 
 	"github.com/stellar/go-stellar-sdk/clients/horizonclient"
 	"github.com/stellar/go-stellar-sdk/strkey"
@@ -16,6 +20,7 @@ import (
 
 	"github.com/stelfin/stelfin/contracts/smartaccount"
 	"github.com/stelfin/stelfin/contracts/treasuryabi"
+	"github.com/stelfin/stelfin/crosschain"
 	"github.com/stelfin/stelfin/internal/money"
 	"github.com/stelfin/stelfin/ledger/store"
 	"github.com/stelfin/stelfin/settlement"
@@ -37,6 +42,9 @@ type GuardedConfig struct {
 	Policies smartaccount.Policies
 	// PolicyCode are the hashes of the code those run, to keep alive.
 	PolicyCode []string
+	// Crosschain asks the helper for what a payment to another chain needs. Nil
+	// where there is none, and then no treasury can be given one to pay.
+	Crosschain *crosschain.Client
 }
 
 // GuardCode is a refusal by the smart account or one of its policies.
@@ -50,6 +58,9 @@ const (
 	GuardPayeeNotListed GuardCode = 4005
 	GuardNotSigner      GuardCode = 3202
 	GuardHistoryFull    GuardCode = 3224
+	// bridge-policy's own.
+	GuardNotListed GuardCode = 4105
+	GuardTooFew    GuardCode = 4106
 )
 
 // GuardRefusal is a treasury's own rules saying no, in simulation, before
@@ -59,6 +70,12 @@ type GuardRefusal struct{ Code GuardCode }
 func (e *GuardRefusal) Error() string {
 	return fmt.Sprintf("api: the treasury's rules refused it (code %d)", e.Code)
 }
+
+// ErrNoCrosschain reports a deployment that cannot pay other chains.
+var ErrNoCrosschain = errors.New("api: payments to other chains are not set up here")
+
+// ErrNoRouteRule reports a treasury none of whose rules pays other chains.
+var ErrNoRouteRule = errors.New("api: no rule of that treasury pays an address on another chain")
 
 // ErrNoGuardRule reports a payment in an asset no single member may pay.
 var ErrNoGuardRule = errors.New("api: no rule of that treasury lets one member pay in this asset")
@@ -73,15 +90,36 @@ type CreateGuardedParams struct {
 	// Alone is what one member may pay in Asset, in total over a day.
 	Alone money.Stroops
 	Asset txnbuild.Asset
+	// Also are other assets the treasury pays in, each with an allowance of its
+	// own. They are paid to Payees, and not to Beyond.
+	Also []Allowance
 	// Payees are the only addresses one member may pay. None is anybody.
 	Payees []string
+	// Beyond are addresses on other chains one member may also pay, out of the
+	// same allowance, as they were typed: base:0x… When there are any, Payees
+	// is a list even if it is empty, and then nobody on Stellar is paid alone.
+	Beyond []string
 	By     store.IdentityID
 }
+
+// Allowance is what one member may pay in an asset, in total over a day.
+type Allowance struct {
+	Asset txnbuild.Asset
+	Alone money.Stroops
+}
+
+// maxAllowances bounds how many assets a treasury is created with. Each is a
+// rule, and each rule is a write in the one transaction that creates it.
+const maxAllowances = 5
 
 // GuardedRule is what one member may do, as the account has it.
 type GuardedRule struct {
 	ID    uint32
 	Token string
+	// Asset is the token as a classic asset, or nil for one that is not. Name
+	// says it either way.
+	Asset txnbuild.Asset
+	Name  string
 	// Need is how many members it takes, and Signers who they may be.
 	Need    uint32
 	Signers []string
@@ -89,6 +127,10 @@ type GuardedRule struct {
 	// Payees are the only addresses it pays, when Listed.
 	Listed bool
 	Payees []string
+	// Crosses says the rule pays other chains as well, and Beyond which
+	// addresses there.
+	Crosses bool
+	Beyond  []smartaccount.Recipient
 }
 
 // GuardedState is a guarded treasury as the network has it.
@@ -132,15 +174,22 @@ func (s *Service) CreateGuardedTreasury(ctx context.Context, scope Scope, p Crea
 	if p.Together < 2 || p.Together > len(p.Members) {
 		return nil, refusef("a treasury like this needs at least 2 members with a wallet, and no more signatures than it has members")
 	}
-	token, err := s.settle.AssetContract(p.Asset)
+	all := append([]Allowance{{p.Asset, p.Alone}}, p.Also...)
+	tokens, err := s.allowed(ctx, cfg, all)
+	if err != nil {
+		return nil, err
+	}
+	token := tokens[0]
+	if len(p.Also) > 0 && len(p.Beyond) > 0 && len(p.Payees) == 0 {
+		return nil, refusef("only %s goes to other chains, so a treasury that holds something else as well has to "+
+			"list somebody on Stellar to pay it to", s.AssetName(p.Asset))
+	}
+	beyond, err := s.recipientsBeyond(ctx, cfg, token, p.Beyond)
 	if err != nil {
 		return nil, err
 	}
 
-	policy := store.ApprovalRules{
-		Tiers:   []store.PolicyTier{{Above: p.Alone, Signers: p.Together}},
-		Outside: store.OutsideAllow,
-	}
+	policy := store.ApprovalRules{Outside: store.OutsideAllow}
 	if len(p.Payees) > 0 {
 		policy.Outside = store.OutsideExtra
 		for _, address := range p.Payees {
@@ -151,13 +200,28 @@ func (s *Service) CreateGuardedTreasury(ctx context.Context, scope Scope, p Crea
 	for i, address := range p.Members {
 		signers[i] = smartaccount.TreasurySigner{Address: address}
 	}
-	rules, err := smartaccount.AssetRules(policy, signers, []string{token}, smartaccount.DayLedgers)
-	var refused *smartaccount.RefusedError
-	if errors.As(err, &refused) {
-		return nil, refusef("%s", refused.Reason)
+	var rules []smartaccount.Rule
+	for i, a := range all {
+		policy.Tiers = []store.PolicyTier{{Above: a.Alone, Signers: p.Together}}
+		made, err := smartaccount.AssetRules(policy, signers, []string{tokens[i]}, smartaccount.DayLedgers)
+		var refused *smartaccount.RefusedError
+		if errors.As(err, &refused) {
+			return nil, refusef("%s", refused.Reason)
+		}
+		if err != nil {
+			return nil, err
+		}
+		for _, rule := range made {
+			rule.ID = uint32(len(rules)) + 1
+			rules = append(rules, rule)
+		}
 	}
-	if err != nil {
-		return nil, err
+	if len(beyond) > 0 {
+		// The first is the asset the bridge carries: see recipientsBeyond.
+		rules[0].Beyond = beyond
+		if rules[0].Payees == nil {
+			rules[0].Payees = &smartaccount.PayeeList{}
+		}
 	}
 	constructor, err := smartaccount.Constructor(p.Members, uint32(p.Together), cfg.Guarded.Policies, rules)
 	if err != nil {
@@ -178,6 +242,170 @@ func (s *Service) CreateGuardedTreasury(ctx context.Context, scope Scope, p Crea
 			address, hash, err)
 	}
 	return s.guardedState(ctx, cfg, treasury)
+}
+
+// allowed checks the assets a new treasury is to pay in, and says each one's
+// contract.
+func (s *Service) allowed(ctx context.Context, cfg *ContractTreasuryConfig, all []Allowance) ([]string, error) {
+	if len(all) > maxAllowances {
+		return nil, refusef("a treasury can be created to pay in up to %d assets, and that is %d", maxAllowances, len(all))
+	}
+	tokens := make([]string, len(all))
+	for i, a := range all {
+		token, err := s.settle.AssetContract(a.Asset)
+		if err != nil {
+			return nil, err
+		}
+		if slices.Contains(tokens[:i], token) {
+			return nil, refusef("%s is given two allowances, and can have one", s.AssetName(a.Asset))
+		}
+		tokens[i] = token
+		if i == 0 {
+			continue
+		}
+		// A rule for an asset with no contract could pay nothing, and would look
+		// as if it could.
+		named, err := s.namedToken(ctx, cfg, token)
+		if err != nil {
+			return nil, err
+		}
+		if named == nil {
+			return nil, refusef("%s has no contract on this network yet, so a treasury can't hold it", s.AssetName(a.Asset))
+		}
+	}
+	return tokens, nil
+}
+
+// namedToken is the classic asset a token contract is for, or nil when it is
+// not one, or is not there.
+//
+// A contract says its own name, and can say anything. An asset's contract has
+// an address that follows from the asset, so the name is believed only when it
+// leads back to the contract that gave it.
+func (s *Service) namedToken(ctx context.Context, cfg *ContractTreasuryConfig, token string) (txnbuild.Asset, error) {
+	for _, known := range []txnbuild.Asset{txnbuild.NativeAsset{}, s.cfg.Asset} {
+		if known == nil {
+			continue
+		}
+		if at, err := s.settle.AssetContract(known); err == nil && at == token {
+			return known, nil
+		}
+	}
+	v, _, err := s.readContract(ctx, cfg, token, "name")
+	if errors.Is(err, settlement.ErrSimulationFailed) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if v.Str == nil {
+		return nil, nil
+	}
+	code, issuer, ok := strings.Cut(string(*v.Str), ":")
+	if !ok || !validCode(code) || !strkey.IsValidEd25519PublicKey(issuer) {
+		return nil, nil
+	}
+	asset := txnbuild.CreditAsset{Code: code, Issuer: issuer}
+	if at, err := s.settle.AssetContract(asset); err != nil || at != token {
+		return nil, nil
+	}
+	return asset, nil
+}
+
+// GuardedAsset reads what somebody called an asset, for a treasury whose rules
+// name some. A code alone is enough for one of those.
+func (s *Service) GuardedAsset(ctx context.Context, scope Scope, treasury store.Treasury, text string) (txnbuild.Asset, error) {
+	if asset, err := s.TreasuryAsset(text); err == nil {
+		return asset, nil
+	}
+	state, err := s.GuardedTreasuryState(ctx, scope, treasury)
+	if err != nil {
+		return nil, err
+	}
+	var held []Holding
+	for _, rule := range state.Rules {
+		if rule.Asset != nil {
+			held = append(held, Holding{Asset: rule.Asset})
+		}
+	}
+	return s.parseAsset(text, held)
+}
+
+// recipientsBeyond checks the addresses on other chains a new treasury is to
+// pay, and that what it pays them in is what the bridge carries.
+func (s *Service) recipientsBeyond(
+	ctx context.Context, cfg *ContractTreasuryConfig, token string, typed []string,
+) ([]smartaccount.Recipient, error) {
+	if len(typed) == 0 {
+		return nil, nil
+	}
+	if cfg.Guarded.Crosschain == nil {
+		return nil, ErrNoCrosschain
+	}
+	route, err := s.route(ctx, cfg)
+	if err != nil {
+		return nil, err
+	}
+	v, _, err := s.readContract(ctx, cfg, route.Bridge, "get_usdc")
+	if err != nil {
+		return nil, err
+	}
+	usdc, err := treasuryabi.AsAddress(v)
+	if err != nil {
+		return nil, err
+	}
+	if token != usdc {
+		return nil, refusef("only USDC issued by Circle can be sent to another chain, so that is what alone: has to be in for a " +
+			"treasury with recipients on one. also: gives it other assets to pay on Stellar")
+	}
+	out := make([]smartaccount.Recipient, 0, len(typed))
+	for _, text := range typed {
+		to, err := cfg.Guarded.Crosschain.Check(ctx, text)
+		if err != nil {
+			return nil, crosschainRefusal(err)
+		}
+		if slices.Contains(out, to) {
+			return nil, refusef("%s is listed twice", crosschain.Display(to))
+		}
+		if err := s.screen(evmAddress(to)); err != nil {
+			return nil, err
+		}
+		out = append(out, to)
+	}
+	return out, nil
+}
+
+// evmAddress is a recipient's address without its chain, as a screening list
+// has it.
+func evmAddress(to smartaccount.Recipient) string {
+	_, address, _ := crosschain.Split(crosschain.Display(to))
+	return address
+}
+
+// crosschainRefusal is what the bridge would not take, as something to say.
+func crosschainRefusal(err error) error {
+	var refused *crosschain.RefusalError
+	if errors.As(err, &refused) {
+		return refusef("%s", refused.Reason)
+	}
+	return err
+}
+
+func (s *Service) readContract(
+	ctx context.Context, cfg *ContractTreasuryConfig, contract, function string, args ...xdr.ScVal,
+) (xdr.ScVal, uint32, error) {
+	return s.settle.ReadAt(ctx, settlement.CallRequest{
+		Source: cfg.RelayAddress, Contract: contract, Function: function, Args: args,
+	})
+}
+
+// route is the bridge the policy's rules are bound to, as the policy has it.
+func (s *Service) route(ctx context.Context, cfg *ContractTreasuryConfig) (smartaccount.Route, error) {
+	v, _, err := s.readContract(ctx, cfg, cfg.Guarded.Policies.Bridge, "get_route")
+	if err != nil {
+		return smartaccount.Route{}, err
+	}
+	return smartaccount.AsRoute(v)
 }
 
 // GuardedTreasuryState reads a guarded treasury's rules from the network.
@@ -201,9 +429,7 @@ const maxRulesRead = 32
 
 func (s *Service) guardedState(ctx context.Context, cfg *ContractTreasuryConfig, treasury store.Treasury) (*GuardedState, error) {
 	read := func(contract, function string, args ...xdr.ScVal) (xdr.ScVal, uint32, error) {
-		return s.settle.ReadAt(ctx, settlement.CallRequest{
-			Source: cfg.RelayAddress, Contract: contract, Function: function, Args: args,
-		})
+		return s.readContract(ctx, cfg, contract, function, args...)
 	}
 	v, _, err := read(treasury.Address, "get_context_rules_count")
 	if err != nil {
@@ -266,17 +492,48 @@ func (s *Service) guardedState(ctx context.Context, cfg *ContractTreasuryConfig,
 				if out.Payees, err = treasuryabi.AsAddresses(v); err != nil {
 					return nil, err
 				}
+			case at.Bridge:
+				if v, _, err = read(policy, "get_reach", treasuryabi.U32(id), account); err != nil {
+					return nil, err
+				}
+				reach, err := smartaccount.AsReach(v)
+				if err != nil {
+					return nil, err
+				}
+				v, now, err := read(policy, "get_spending_limit_data", treasuryabi.U32(id), account)
+				if err != nil {
+					return nil, err
+				}
+				if out.Spent, err = smartaccount.AsSpent(v, now); err != nil {
+					return nil, err
+				}
+				out.Token, out.Need, out.Listed, out.Payees = reach.Token, reach.Threshold, true, reach.Payees
+				out.Crosses, out.Beyond = true, reach.Recipients
 			default:
 				known = false
 			}
 		}
 		switch {
+		case known && out.Crosses && len(rule.Policies) == 1 && rule.Scope == smartaccount.ScopeDefault:
+			// It matches every call, and its one policy refuses all but payments.
+			state.Rules = append(state.Rules, out)
+		case out.Crosses:
+			state.Unread++
 		case known && id == smartaccount.DefaultRuleID && rule.Scope == smartaccount.ScopeDefault:
 			state.Members, state.Together = rule.Signers, out.Need
 		case known && limited && rule.Scope == smartaccount.ScopeCallContract:
 			state.Rules = append(state.Rules, out)
 		default:
 			state.Unread++
+		}
+	}
+	for i := range state.Rules {
+		rule := &state.Rules[i]
+		if rule.Asset, err = s.namedToken(ctx, cfg, rule.Token); err != nil {
+			return nil, err
+		}
+		if rule.Name = "token " + rule.Token; rule.Asset != nil {
+			rule.Name = s.AssetName(rule.Asset)
 		}
 	}
 	return state, nil
@@ -338,6 +595,179 @@ func (s *Service) PayGuarded(
 	return nil, ErrNoGuardRule
 }
 
+// bridgeCallLifetime is how long a member has to sign a payment to another
+// chain. The request inside it lets Circle take the money for about five
+// minutes and no longer, so the envelope ends before that does.
+const bridgeCallLifetime = 4 * time.Minute
+
+// bridgeCalls is the most a treasury authorises for one: the bridge, its fee,
+// Circle's allowance and the burn. A fee that is all Circle's leaves one out.
+const bridgeCalls = 4
+
+// What payments to other chains call: the bridge for one, and Xebra's batch
+// router for several.
+const (
+	BridgeFunction = "bridge"
+	BatchFunction  = "batch"
+)
+
+// Outgoing is one payment to another chain, as it was asked for.
+type Outgoing struct {
+	To     string
+	Amount money.Stroops
+}
+
+// SentBeyond is payments to other chains, ready to sign on one signature, and
+// what they cost. Fee and Arrives are for all of them together.
+type SentBeyond struct {
+	*PreparedCall
+	Fee, Arrives money.Stroops
+}
+
+// SendGuarded builds payments out of a guarded treasury to addresses on other
+// chains, on one member's signature, if its rules allow that. Several are one
+// transaction, so either all of them are made or none is.
+//
+// The helper prices and encodes it, and crosschain checks that against what was
+// asked. Which bridge it goes to is read from the policy the rule is under, and
+// never from the helper.
+func (s *Service) SendGuarded(
+	ctx context.Context, scope Scope, treasury store.Treasury, member store.Member,
+	payments []Outgoing,
+) (*SentBeyond, error) {
+	if err := scope.check(); err != nil {
+		return nil, err
+	}
+	if len(payments) == 0 || len(payments) > crosschain.MaxBatch {
+		return nil, refusef("I can send up to %d payments to other chains at once, and that is %d", crosschain.MaxBatch, len(payments))
+	}
+	if err := s.writable(); err != nil {
+		return nil, err
+	}
+	if !member.HasAddress() {
+		return nil, ErrNoWallet
+	}
+	cfg, err := s.guardedOn()
+	if err != nil {
+		return nil, err
+	}
+	if cfg.Guarded.Crosschain == nil {
+		return nil, ErrNoCrosschain
+	}
+	state, err := s.GuardedTreasuryState(ctx, scope, treasury)
+	if err != nil {
+		return nil, err
+	}
+	at := slices.IndexFunc(state.Rules, func(r GuardedRule) bool { return r.Crosses && r.Need == 1 })
+	if at < 0 {
+		return nil, ErrNoRouteRule
+	}
+	rule := state.Rules[at]
+	if !slices.Contains(rule.Signers, member.Address) {
+		return nil, &GuardRefusal{Code: GuardNotSigner}
+	}
+	recipients := make([]smartaccount.Recipient, len(payments))
+	for i, p := range payments {
+		recipient, err := cfg.Guarded.Crosschain.Check(ctx, p.To)
+		if err != nil {
+			return nil, crosschainRefusal(err)
+		}
+		if err := s.screen(evmAddress(recipient)); err != nil {
+			return nil, err
+		}
+		if !slices.Contains(rule.Beyond, recipient) {
+			// As above: the network would say so too, after the bridge had been
+			// asked for a price, and what is wrong with the price is not the
+			// news.
+			return nil, &GuardRefusal{Code: GuardPayeeNotListed}
+		}
+		if slices.Contains(recipients[:i], recipient) {
+			return nil, refusef("%s is there twice. Put the two together as one payment", crosschain.Display(recipient))
+		}
+		recipients[i] = recipient
+	}
+	route, err := s.route(ctx, cfg)
+	if err != nil {
+		return nil, err
+	}
+	asked := make([]*crosschain.Prepared, len(payments))
+	group, asking := errgroup.WithContext(ctx)
+	for i, p := range payments {
+		group.Go(func() (err error) {
+			asked[i], err = cfg.Guarded.Crosschain.Prepare(asking, treasury.Address, recipients[i], p.Amount)
+			return err
+		})
+	}
+	if err := group.Wait(); err != nil {
+		return nil, crosschainRefusal(err)
+	}
+	out := &SentBeyond{}
+	requests := make([]xdr.ScVal, len(asked))
+	says := make([]string, len(asked))
+	for i, a := range asked {
+		requests[i], out.Fee, out.Arrives = a.Request, out.Fee+a.Fee, out.Arrives+a.Arrives
+		says[i] = fmt.Sprintf("%s USDC to %s", payments[i].Amount.Display(), crosschain.Display(recipients[i]))
+	}
+	contract, function, args, calls := route.Bridge, BridgeFunction, requests, bridgeCalls
+	if len(requests) > 1 {
+		account, err := treasuryabi.Address(treasury.Address)
+		if err != nil {
+			return nil, err
+		}
+		contract, function = route.Batcher, BatchFunction
+		args, calls = []xdr.ScVal{account, treasuryabi.Vec(requests)}, 1+bridgeCalls*len(requests)
+	}
+	prepared, err := s.settle.PrepareSmartCall(ctx, settlement.SmartCallRequest{
+		CallRequest: settlement.CallRequest{
+			Source: member.Address, Contract: contract, Function: function, Args: args, Timeout: bridgeCallLifetime,
+		},
+		Account: treasury.Address, Rule: rule.ID, RuleSigners: rule.Signers, MaxCalls: calls,
+	})
+	if errors.Is(err, settlement.ErrTooManyEvents) {
+		return nil, refusef("those are too much for one transaction. Send them as two lots")
+	}
+	if err != nil {
+		return nil, guardRefusalOf(err, member.Address)
+	}
+	call, err := s.recordMemberCall(ctx, scope, memberCall{
+		Treasury: treasury, Member: member, Contract: contract, Function: function,
+		Says: "Send " + strings.Join(says, ", and "),
+	}, prepared)
+	if err != nil {
+		return nil, err
+	}
+	// The page goes on to follow the payments to the other chains.
+	call.LinkUntil = call.ExpiresAt.Add(deliveryWatched)
+	out.PreparedCall = call
+	return out, nil
+}
+
+// deliveryWatched is how long after a payment to another chain had to be signed
+// its link still says where the payment has got to.
+const deliveryWatched = time.Hour
+
+// CallDelivery says where a member's payments to other chains have got to.
+func (s *Service) CallDelivery(ctx context.Context, scope Scope, hash string) ([]crosschain.Delivery, error) {
+	if err := scope.check(); err != nil {
+		return nil, err
+	}
+	cfg, err := s.guardedOn()
+	if err != nil {
+		return nil, err
+	}
+	if cfg.Guarded.Crosschain == nil {
+		return nil, ErrNoCrosschain
+	}
+	call, err := s.store.MemberCall(ctx, scope.Org, scope.OwnerRef, hash)
+	if err != nil {
+		return nil, err
+	}
+	if (call.Function != BridgeFunction && call.Function != BatchFunction) || call.LandedHash == "" || call.Failed {
+		return nil, fmt.Errorf("%w: %s sent nothing to another chain", store.ErrNoMemberCall, hash)
+	}
+	return cfg.Guarded.Crosschain.Deliveries(ctx, call.LandedHash)
+}
+
 func (s *Service) guardedTransfer(
 	treasury store.Treasury, asset txnbuild.Asset, to string, amount money.Stroops,
 ) (token string, args []xdr.ScVal, err error) {
@@ -372,6 +802,9 @@ func guardRefusalOf(err error, source string) error {
 		return err
 	case code < 3000:
 		return &TokenRefusal{Code: code}
+	case GuardCode(code) == GuardNotListed:
+		// Two policies keep a list, and to whoever asked they are one.
+		return &GuardRefusal{Code: GuardPayeeNotListed}
 	default:
 		return &GuardRefusal{Code: GuardCode(code)}
 	}

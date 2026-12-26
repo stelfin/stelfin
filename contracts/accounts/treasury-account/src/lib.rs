@@ -13,7 +13,8 @@
 //!
 //! It then writes one [`PayRule`] for each asset it is given: a narrower rule
 //! under which fewer members can pay, up to a rolling limit, and only listed
-//! payees when there is a list. That is what stelfin's approval policy compiles
+//! payees when there is a list. A rule that names addresses on other chains can
+//! pay those too, through a bridge. That is what stelfin's approval policy compiles
 //! to (`AssetRules` in `contracts/smartaccount`). They are written in the
 //! transaction that creates the account, so there is no moment at which the
 //! account exists without its rules, and whoever sends that transaction has no
@@ -49,6 +50,7 @@ mod test;
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Policies {
+    pub bridge: Address,
     pub payees: Address,
     pub spending: Address,
     pub threshold: Address,
@@ -66,7 +68,33 @@ pub struct PayRule {
     /// nobody.
     pub payees: Option<Vec<Address>>,
     pub period_ledgers: u32,
+    /// The addresses on other chains it may also pay, through the bridge
+    /// `bridge-policy` names. When there are any, `payees` has to be a list, and
+    /// `None` is taken to be an empty one.
+    pub recipients: Vec<Recipient>,
     pub threshold: u32,
+}
+
+/// An address on another chain, as `bridge-policy` has it.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Recipient {
+    pub address: BytesN<32>,
+    pub domain: u32,
+}
+
+/// What `bridge-policy` is installed with, declared here for the same reason as
+/// the one below. `a_listed_recipient_on_another_chain_is_paid_by_one_member`
+/// fails if the two drift apart.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct BridgePolicyAccountParams {
+    pub limit: i128,
+    pub payees: Vec<Address>,
+    pub period_ledgers: u32,
+    pub recipients: Vec<Recipient>,
+    pub threshold: u32,
+    pub token: Address,
 }
 
 /// What `payee-policy` is installed with. Declared here because depending on
@@ -112,6 +140,28 @@ impl TreasuryAccount {
         );
 
         for rule in rules.iter() {
+            if !rule.recipients.is_empty() {
+                // One rule for both kinds of payment, so that they share a
+                // limit. It matches every call, and its one policy refuses all
+                // but these.
+                let params = BridgePolicyAccountParams {
+                    limit: rule.limit,
+                    payees: rule.payees.unwrap_or(Vec::new(e)),
+                    period_ledgers: rule.period_ledgers,
+                    recipients: rule.recipients,
+                    threshold: rule.threshold,
+                    token: rule.asset,
+                };
+                smart_account::add_context_rule(
+                    e,
+                    &ContextRuleType::Default,
+                    &String::from_str(e, "pay"),
+                    None,
+                    &signers,
+                    &map![e, (policies.bridge.clone(), params.into_val(e))],
+                );
+                continue;
+            }
             let threshold = SimpleThresholdAccountParams {
                 threshold: rule.threshold,
             };

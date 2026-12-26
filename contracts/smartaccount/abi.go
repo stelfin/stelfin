@@ -23,11 +23,15 @@ const DefaultRuleID = 0
 // Policies are the policy contracts a treasury's rules point at. Each is
 // deployed once per network and shared.
 type Policies struct {
-	Payees, Spending, Threshold string
+	Bridge, Payees, Spending, Threshold string
 }
 
 // ScVal renders the policies.
 func (p Policies) ScVal() (xdr.ScVal, error) {
+	bridge, err := abi.Address(p.Bridge)
+	if err != nil {
+		return xdr.ScVal{}, err
+	}
 	payees, err := abi.Address(p.Payees)
 	if err != nil {
 		return xdr.ScVal{}, err
@@ -41,7 +45,7 @@ func (p Policies) ScVal() (xdr.ScVal, error) {
 		return xdr.ScVal{}, err
 	}
 	return abi.Struct(map[string]xdr.ScVal{
-		"payees": payees, "spending": spending, "threshold": threshold,
+		"bridge": bridge, "payees": payees, "spending": spending, "threshold": threshold,
 	}), nil
 }
 
@@ -79,6 +83,11 @@ func payRule(r Rule) (xdr.ScVal, error) {
 		r.Weighted != nil || r.ValidUntil != 0 || len(r.Other) != 0 {
 		return xdr.ScVal{}, refuse(ErrMalformed, "rule %q is not one a treasury can be created with", r.Name)
 	}
+	if len(r.Beyond) > 0 && r.Payees == nil {
+		// The contract takes this for a list with nobody on it. It is said here
+		// instead, because it is not what somebody who left it out meant.
+		return xdr.ScVal{}, refuse(ErrMalformed, "rule %q pays other chains, so it has to say whom it pays on Stellar", r.Name)
+	}
 	asset, err := abi.Address(r.Contract)
 	if err != nil {
 		return xdr.ScVal{}, err
@@ -94,10 +103,95 @@ func payRule(r Rule) (xdr.ScVal, error) {
 			return xdr.ScVal{}, err
 		}
 	}
+	beyond := make([]xdr.ScVal, len(r.Beyond))
+	for i, to := range r.Beyond {
+		beyond[i] = to.ScVal()
+	}
 	return abi.Struct(map[string]xdr.ScVal{
 		"asset": asset, "limit": limit, "payees": payees,
-		"period_ledgers": abi.U32(r.Spending.PeriodLedgers), "threshold": abi.U32(r.Simple),
+		"period_ledgers": abi.U32(r.Spending.PeriodLedgers), "recipients": abi.Vec(beyond), "threshold": abi.U32(r.Simple),
 	}), nil
+}
+
+// Recipient is an address on another chain.
+type Recipient struct {
+	// Domain is Circle's number for the chain.
+	Domain uint32
+	// Address is as Circle's messages carry it: an EVM address in the last 20
+	// bytes.
+	Address [32]byte
+}
+
+// ScVal renders the recipient.
+func (r Recipient) ScVal() xdr.ScVal {
+	return abi.Struct(map[string]xdr.ScVal{"address": abi.Memo(r.Address), "domain": abi.U32(r.Domain)})
+}
+
+// Reach is what bridge-policy lets a rule do, apart from its limit.
+type Reach struct {
+	Token      string
+	Threshold  uint32
+	Payees     []string
+	Recipients []Recipient
+}
+
+// AsReach reads what bridge-policy's get_reach returns.
+func AsReach(v xdr.ScVal) (Reach, error) {
+	f, err := abi.Fields(v, "payees", "recipients", "threshold", "token")
+	if err != nil {
+		return Reach{}, err
+	}
+	var out Reach
+	if out.Token, err = abi.AsAddress(f["token"]); err != nil {
+		return Reach{}, err
+	}
+	if out.Threshold, err = abi.AsU32(f["threshold"]); err != nil {
+		return Reach{}, err
+	}
+	if out.Payees, err = abi.AsAddresses(f["payees"]); err != nil {
+		return Reach{}, err
+	}
+	recipients, err := abi.AsVec(f["recipients"])
+	if err != nil {
+		return Reach{}, err
+	}
+	for _, item := range recipients {
+		r, err := abi.Fields(item, "address", "domain")
+		if err != nil {
+			return Reach{}, err
+		}
+		var to Recipient
+		if to.Domain, err = abi.AsU32(r["domain"]); err != nil {
+			return Reach{}, err
+		}
+		if r["address"].Bytes == nil || len(*r["address"].Bytes) != len(to.Address) {
+			return Reach{}, fmt.Errorf("%w: an address on another chain is not 32 bytes", abi.ErrShape)
+		}
+		copy(to.Address[:], *r["address"].Bytes)
+		out.Recipients = append(out.Recipients, to)
+	}
+	return out, nil
+}
+
+// Route is the contracts payments to other chains go through. Batcher is for
+// several at once.
+type Route struct{ Batcher, Bridge, Messenger string }
+
+// AsRoute reads what bridge-policy's get_route returns.
+func AsRoute(v xdr.ScVal) (Route, error) {
+	f, err := abi.Fields(v, "batcher", "bridge", "messenger")
+	if err != nil {
+		return Route{}, err
+	}
+	var out Route
+	if out.Batcher, err = abi.AsAddress(f["batcher"]); err != nil {
+		return Route{}, err
+	}
+	if out.Bridge, err = abi.AsAddress(f["bridge"]); err != nil {
+		return Route{}, err
+	}
+	out.Messenger, err = abi.AsAddress(f["messenger"])
+	return out, err
 }
 
 func sameAddresses(a, b []string) bool {

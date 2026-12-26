@@ -1,0 +1,13 @@
+{
+  "name": "stelfin-crosschain-helper",
+  "description": "Prices and encodes a treasury's payment to another chain, with @xebra/sdk. Holds no key and sends nothing.",
+  "private": true,
+  "type": "module",
+  "license": "Apache-2.0",
+  "engines": { "node": ">=22.14.0" },
+  "scripts": { "start": "node main.mjs", "test": "node --test" },
+  "dependencies": {
+    "@stellar/stellar-sdk": "13.3.0",
+    "@xebra/sdk": "0.5.1"
+  }
+}
