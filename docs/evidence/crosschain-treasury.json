@@ -1,0 +1,56 @@
+{
+  "network": "testnet",
+  "at": "2026-12-26T12:56:49Z",
+  "asked": "/create-treasury ops alone:12 together:2 recipients:GAAZR2THMIZIYJ3VWKNTNE4745ZD2GT4FPJSUKTPJUII3LFQSNGHRCHC,base:0x4e6c2359c4a0df62ed5dc91b74cf34bb1f555450",
+  "treasury": "CCXN4T33MGKTNBC5C2VUI2WHZQLKXM3XBWKOJ5X2XOSILNNBO4AYRVU5",
+  "rules": "ops is created, at\nCCXN4T33MGKTNBC5C2VUI2WHZQLKXM3XBWKOJ5X2XOSILNNBO4AYRVU5\n\nSigners: 2\n· GBZM75HFIEIF32TW2QYXGO7V754H6UET3M4AZDKZQHBE5H733ISUTAMH\n· GCEIPQFZQR2N3FRV4LSHKMA4CQYJWXUPHLVP4PW3XTEURCIF7RWKCRUU\n\nAny one of them alone may pay up to 12.00 USDC in all, over about a day, and only to:\n· GAAZR2THMIZIYJ3VWKNTNE4745ZD2GT4FPJSUKTPJUII3LFQSNGHRCHC\n· base:0x4e6c2359c4a0df62ed5dc91b74cf34bb1f555450 (on Base)\nLeft of that now: 12.00 USDC.\n\nAnything else, a change to these rules included, takes 2 of them signing together.\n\nThe network checks every payment against these rules. stelfin is not one of the signers, so it cannot pay anything out by itself, or change a rule. /deposit puts money in.",
+  "steps": [
+    {
+      "what": "Ada puts 18 USDC in",
+      "outcome": "paid",
+      "tx": "8f09e0a758aa5c8157abc80857b7b99efcf8a8761077b818a4420b9945f1197a",
+      "ledger": 6453216
+    },
+    {
+      "what": "Ben alone pays 3 USDC to the listed address on Stellar",
+      "outcome": "paid",
+      "tx": "988b6fb8c96e20fbbda307d73e993b8fb9d495b5f8e1c687c4fef84822866899",
+      "ledger": 6453217
+    },
+    {
+      "what": "Ada alone sends 5 USDC to the listed address on Base",
+      "outcome": "paid",
+      "tx": "6c1d3d623810286bc73c01b531ae497db3aa0778c37a6ec23e16d26509474d45",
+      "ledger": 6453220,
+      "arrived": "https://sepolia.basescan.org/tx/0x171283aaa405988035e3a63047d2cc6a885203df48f62895c2c6d0085349c225"
+    },
+    {
+      "what": "stelfin's own server key sends the treasury's money to Base",
+      "outcome": "refused",
+      "tx": "26e567b11b115d64da9c0202476871ae691f2aa8d9724b350a424c922a5cb4cd",
+      "ledger": 6453226,
+      "code": "3016"
+    },
+    {
+      "what": "Ada alone sends to an address on Base that is not listed",
+      "outcome": "refused",
+      "tx": "5535a0cf359062e3ede71e93fa7f3f8cb54566b9043249253c67d492bec98736",
+      "ledger": 6453227,
+      "code": "4105"
+    },
+    {
+      "what": "Ada alone sends to the listed address, on another chain",
+      "outcome": "refused",
+      "tx": "94d485eb8fc25d5fbed9d2ff5b6ae8cd7a53a2892b10c6e1e1ea9106b110f380",
+      "ledger": 6453228,
+      "code": "4105"
+    },
+    {
+      "what": "Ada alone sends the listed address more than is left of the day's limit",
+      "outcome": "refused",
+      "tx": "0b3a3f1febb7586398d5fb15dbc8a33aff799b527ca8f52b8e0eec1d6736e15e",
+      "ledger": 6453229,
+      "code": "3221"
+    }
+  ]
+}

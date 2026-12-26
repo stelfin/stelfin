@@ -72,6 +72,10 @@ jobs:
 
       - run: make check
 
+      # The helper that runs Xebra's SDK. Its packages are its own, and nothing
+      # above needs them.
+      - run: make test-crosschain
+
   actions:
     name: actionlint
     runs-on: ubuntu-latest

@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"regexp"
+	"slices"
 	"testing"
 	"time"
 
@@ -50,56 +51,11 @@ func TestGuardedTreasuryEndToEnd(t *testing.T) {
 		}
 	}
 
-	operator := funded(t, horizon, "operator")
-	ada := funded(t, horizon, "ada")
-	ben := funded(t, horizon, "ben")
-	carol := funded(t, horizon, "carol") // has a wallet, and is not a signer
+	w := newGuardedWorkspace(t, horizon, keypair.MustRandom().Address(), nil)
+	chat, base, operator, ada, ben := w.chat, w.base, w.operator, w.ada, w.ben
 	payee := funded(t, horizon, "payee")
 	stranger := funded(t, horizon, "stranger")
-
-	db, err := pgtest.Start(freePort(t), func(string) error { return nil })
-	if err != nil {
-		t.Fatalf("start postgres: %v", err)
-	}
-	t.Cleanup(func() { _ = db.Stop() })
-	telegram := newFakeTelegram(t)
-	port := freePort(t)
-	base := fmt.Sprintf("http://localhost:%d", port)
-	root, err := horizon.Root()
-	if err != nil {
-		t.Fatalf("read the network's latest ledger: %v", err)
-	}
-	env := map[string]string{
-		"STELFIN_HTTP_ADDR":               fmt.Sprintf("127.0.0.1:%d", port),
-		"STELFIN_BASE_URL":                base,
-		"STELFIN_DATABASE_URL":            db.DSN,
-		"STELFIN_NETWORK":                 "testnet",
-		"STELFIN_HORIZON_URL":             horizonURL,
-		"STELFIN_SOROBAN_RPC_URL":         sorobanURL,
-		"STELFIN_SOROBAN_START_LEDGER":    fmt.Sprint(root.HorizonSequence),
-		"STELFIN_WEBAUTH_SEED":            keypair.MustRandom().Seed(),
-		"STELFIN_ASSET_CODE":              "USDC",
-		"STELFIN_ASSET_ISSUER":            keypair.MustRandom().Address(),
-		"STELFIN_CONFIRM_TOKEN_SECRET":    confirmSecret,
-		"STELFIN_TELEGRAM_BOT_TOKEN":      botToken,
-		"STELFIN_TELEGRAM_WEBHOOK_SECRET": webhookSecret,
-		"STELFIN_TELEGRAM_API_URL":        telegram.URL,
-		"STELFIN_SHUTDOWN_GRACE":          "5s",
-	}
-	operatorKey(t, env, operator)
-	startServer(t, base, env)
-
-	chat := &group{t: t, base: base, telegram: telegram}
 	rec := &record{t: t, horizon: horizon}
-
-	// ---- A workspace whose two approvers have wallets.
-
-	mustContain(t, chat.ask(adaID, "ada", "/setup Guarded DAO"), "Guarded DAO")
-	linkWallet(t, chat, base, adaID, "ada", ada)
-	linkWallet(t, chat, base, benID, "ben", ben)
-	linkWallet(t, chat, base, carolID, "carol", carol)
-	grant(t, chat, benID, "ben", "approver")
-	grant(t, chat, carolID, "carol", "observer")
 
 	// ---- The rules, in one line of chat.
 
@@ -197,6 +153,69 @@ func TestGuardedTreasuryEndToEnd(t *testing.T) {
 	rec.write()
 }
 
+// guardedWorkspace is a running server and a chat with two approvers in it,
+// Ada and Ben, who have wallets, and Carol, who has one and may not approve.
+type guardedWorkspace struct {
+	chat                      *group
+	base                      string
+	operator, ada, ben, carol *keypair.Full
+}
+
+func newGuardedWorkspace(
+	t *testing.T, horizon *horizonclient.Client, issuer string, extra map[string]string,
+) guardedWorkspace {
+	t.Helper()
+	operator := funded(t, horizon, "operator")
+	ada := funded(t, horizon, "ada")
+	ben := funded(t, horizon, "ben")
+	carol := funded(t, horizon, "carol") // has a wallet, and is not a signer
+
+	db, err := pgtest.Start(freePort(t), func(string) error { return nil })
+	if err != nil {
+		t.Fatalf("start postgres: %v", err)
+	}
+	t.Cleanup(func() { _ = db.Stop() })
+	telegram := newFakeTelegram(t)
+	port := freePort(t)
+	base := fmt.Sprintf("http://localhost:%d", port)
+	root, err := horizon.Root()
+	if err != nil {
+		t.Fatalf("read the network's latest ledger: %v", err)
+	}
+	env := map[string]string{
+		"STELFIN_HTTP_ADDR":               fmt.Sprintf("127.0.0.1:%d", port),
+		"STELFIN_BASE_URL":                base,
+		"STELFIN_DATABASE_URL":            db.DSN,
+		"STELFIN_NETWORK":                 "testnet",
+		"STELFIN_HORIZON_URL":             horizonURL,
+		"STELFIN_SOROBAN_RPC_URL":         sorobanURL,
+		"STELFIN_SOROBAN_START_LEDGER":    fmt.Sprint(root.HorizonSequence),
+		"STELFIN_WEBAUTH_SEED":            keypair.MustRandom().Seed(),
+		"STELFIN_ASSET_CODE":              "USDC",
+		"STELFIN_ASSET_ISSUER":            issuer,
+		"STELFIN_CONFIRM_TOKEN_SECRET":    confirmSecret,
+		"STELFIN_TELEGRAM_BOT_TOKEN":      botToken,
+		"STELFIN_TELEGRAM_WEBHOOK_SECRET": webhookSecret,
+		"STELFIN_TELEGRAM_API_URL":        telegram.URL,
+		"STELFIN_SHUTDOWN_GRACE":          "5s",
+	}
+	for name, value := range extra {
+		env[name] = value
+	}
+	operatorKey(t, env, operator)
+	startServer(t, base, env)
+
+	chat := &group{t: t, base: base, telegram: telegram}
+
+	mustContain(t, chat.ask(adaID, "ada", "/setup Guarded DAO"), "Guarded DAO")
+	linkWallet(t, chat, base, adaID, "ada", ada)
+	linkWallet(t, chat, base, benID, "ben", ben)
+	linkWallet(t, chat, base, carolID, "carol", carol)
+	grant(t, chat, benID, "ben", "approver")
+	grant(t, chat, carolID, "carol", "observer")
+	return guardedWorkspace{chat: chat, base: base, operator: operator, ada: ada, ben: ben, carol: carol}
+}
+
 // What a refused attempt is expected to say. A contract's own code where it
 // has one, and these where not.
 const (
@@ -291,8 +310,12 @@ func (b *breaker) build(
 	if err != nil {
 		b.t.Fatalf("simulate %s: %v", a.Function, err)
 	}
+	calls, err := settlement.CallsAsked(asked, b.treasury)
+	if err != nil {
+		b.t.Fatal(err)
+	}
 	req := settlement.DelegatedRequest{
-		Simulation: asked, Account: b.treasury, ContextRuleIDs: []uint32{a.Rule}, RuleSigners: signers,
+		Simulation: asked, Account: b.treasury, ContextRuleIDs: slices.Repeat([]uint32{a.Rule}, calls), RuleSigners: signers,
 		Members: []string{sender.Address()}, Source: sender.Address(),
 		Nonce: b.nonce, CurrentLedger: asked.LatestLedger, ExpirationLedger: asked.LatestLedger + 100,
 	}
@@ -407,6 +430,8 @@ type step struct {
 	// Code is the reason the treasury's contracts gave. Zero is the network
 	// itself refusing a signature that is not there.
 	Code string `json:"code,omitempty"`
+	// Arrived is the transaction on another chain that delivered it.
+	Arrived string `json:"arrived,omitempty"`
 }
 
 // add reads the transaction back from the network, so that what is recorded is
