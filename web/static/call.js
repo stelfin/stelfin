@@ -273,8 +273,10 @@
         lede = "The network checked it against the treasury's rules and paid it.";
         break;
       case "send":
-        heading = "On its way to " + reading.chain;
-        lede = "The network checked it against the treasury's rules and sent it.";
+        heading = "On its way to " + reading.where;
+        lede = reading.payments.length === 1
+          ? "The network checked it against the treasury's rules and sent it."
+          : "The network checked each payment against the treasury's rules and sent them all.";
         break;
       case "deposit":
         heading = "Deposited";
@@ -292,40 +294,74 @@
     if (reading.kind === "send") follow(reading);
   }
 
-  // A payment to another chain has left the treasury and not yet arrived. This
-  // asks every few seconds until it has, and stops after a quarter of an hour,
-  // which is several times what it takes.
+  // Payments to other chains have left the treasury and not yet arrived. This
+  // asks every few seconds until they have, and stops after a quarter of an
+  // hour, which is several times what it takes.
   async function follow(reading) {
+    const { payments, where } = reading;
+    const many = payments.length > 1;
     const said = $("delivery");
+    const list = $("deliveries");
     said.hidden = false;
-    said.textContent = "Circle is delivering it, which usually takes under a minute. You can leave this page: it arrives either way.";
+    said.textContent = "Circle is delivering " + (many ? "them" : "it") +
+      ", which usually takes under a minute. You can leave this page: " + (many ? "they arrive" : "it arrives") + " either way.";
+
+    // One row for each of several. For one, the heading and the link say it.
+    const rows = many
+      ? payments.map((p) => {
+          row(list, p.sum + " to " + p.chain, "On its way");
+          return list.lastChild.querySelector("dd");
+        })
+      : [];
+    list.hidden = !many;
+
+    const states = payments.map(() => "waiting");
     for (const until = Date.now() + 15 * 60 * 1000; Date.now() < until; ) {
       await new Promise((next) => setTimeout(next, 4000));
-      let at;
+      let reports;
       try {
-        at = await api("GET", "/v1/call/delivery");
+        reports = (await api("GET", "/v1/call/delivery")).payments;
       } catch (_) {
         // Not known, which is not news. It is asked again.
         continue;
       }
-      if (at.state === "arrived") {
-        $("doneHeading").textContent = "Arrived on " + reading.chain;
-        said.textContent = "Circle says it has been paid out on " + reading.chain + ".";
-        if (/^https:\/\//.test(at.link)) {
-          $("arrived").href = at.link;
-          $("arrived").textContent = "See it arrive on " + reading.chain;
-          $("arrivedLine").hidden = false;
+      payments.forEach((p, i) => {
+        const at = reports.find((r) => r.domain === p.domain && r.address === p.to);
+        if (!at || at.state === states[i]) return;
+        states[i] = at.state;
+        const link = at.state === "arrived" && /^https:\/\//.test(at.link) ? at.link : "";
+        if (!many) {
+          if (link) {
+            $("arrived").href = link;
+            $("arrived").textContent = "See it arrive on " + p.chain;
+            $("arrivedLine").hidden = false;
+          }
+          return;
         }
-        return;
-      }
-      if (at.state === "failed") {
-        said.textContent = "Circle could not deliver it on " + reading.chain +
+        rows[i].textContent = at.state === "failed" ? "Not delivered" : link ? "" : "Arrived";
+        if (link) {
+          const a = document.createElement("a");
+          a.href = link;
+          a.target = "_blank";
+          a.rel = "noopener noreferrer";
+          a.textContent = "Arrived";
+          a.setAttribute("aria-label", "Arrived on " + p.chain + ": see it there");
+          rows[i].appendChild(a);
+        }
+      });
+      if (states.includes("waiting")) continue;
+      if (states.includes("failed")) {
+        const missed = payments.filter((_, i) => states[i] === "failed").map((p) => p.chain).join(", ");
+        said.textContent = "Circle could not deliver " + (many ? "the payment to " + missed : "it on " + missed) +
           ". The money has left the treasury and is not lost: Circle's message can still be claimed there. Tell whoever runs stelfin for you.";
         return;
       }
+      $("doneHeading").textContent = "Arrived on " + where;
+      said.textContent = "Circle says " + (many ? "all of them have" : "it has") + " been paid out on " + where + ".";
+      return;
     }
-    said.textContent = "It has not been reported as arrived yet. It has left the treasury. Look at the recipient's address on " +
-      reading.chain + " in a while.";
+    said.textContent = "Not everything has been reported as arrived yet. It has left the treasury. Look at the recipient's address on " +
+      where + " in a while.";
   }
 
   (async () => {

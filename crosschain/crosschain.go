@@ -304,6 +304,14 @@ func readRequest(v xdr.ScVal, treasury string, to smartaccount.Recipient, amount
 	return money.Stroops(fee.Int64()), nil
 }
 
+// MaxBatch is the most payments one transaction carries to other chains.
+//
+// What binds is the network's cap on the events of one transaction, which five
+// come to 99% of. A payment of more than about 500 USDC has a fee of the
+// bridge's own beside Circle's, and so more events, and fewer of those fit:
+// settlement.PrepareSmartCall counts.
+const MaxBatch = 5
+
 // The states a payment is in after it has left Stellar.
 const (
 	Waiting = "waiting"
@@ -315,23 +323,32 @@ const (
 type Delivery struct {
 	State string `json:"state"`
 	Chain string `json:"chain"`
+	// Domain is Circle's number for the chain, and Address who is paid there.
+	// One transaction can pay several people, and these say which this is.
+	Domain  uint32 `json:"domain"`
+	Address string `json:"address"`
 	// Link is the transaction that delivered it, on that chain's explorer.
 	Link string `json:"link"`
 }
 
-// Delivery asks what became of the payment a Stellar transaction made.
-func (c *Client) Delivery(ctx context.Context, hash string) (*Delivery, error) {
-	var got Delivery
+// Deliveries asks what became of the payments a Stellar transaction made. One
+// that Circle has not reported yet is not among them.
+func (c *Client) Deliveries(ctx context.Context, hash string) ([]Delivery, error) {
+	var got struct {
+		Payments []Delivery `json:"payments"`
+	}
 	if err := c.ask(ctx, http.MethodGet, "/v1/delivery/"+url.PathEscape(hash), nil, &got); err != nil {
 		return nil, err
 	}
-	switch got.State {
-	case Waiting, Arrived, Failed:
-	default:
-		return nil, fmt.Errorf("%w: it answered %q", ErrUnavailable, got.State)
+	for i, d := range got.Payments {
+		switch d.State {
+		case Waiting, Arrived, Failed:
+		default:
+			return nil, fmt.Errorf("%w: it answered %q", ErrUnavailable, d.State)
+		}
+		if !strings.HasPrefix(d.Link, "https://") {
+			got.Payments[i].Link = ""
+		}
 	}
-	if got.Link != "" && !strings.HasPrefix(got.Link, "https://") {
-		got.Link = ""
-	}
-	return &got, nil
+	return got.Payments, nil
 }

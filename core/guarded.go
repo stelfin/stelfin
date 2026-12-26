@@ -74,6 +74,13 @@ func (s *Service) createGuarded(
 	if handled, failed := s.refusedOnChain(ctx, r, store.Treasury{Label: label}, err); handled || failed != nil {
 		return failed
 	}
+	also, wrong, err := s.allowances(args["also"])
+	if wrong != "" {
+		return r.reply(ctx, wrong)
+	}
+	if handled, failed := s.refusedOnChain(ctx, r, store.Treasury{Label: label}, err); handled || failed != nil {
+		return failed
+	}
 	wallets, without, err := s.signatories(ctx, r)
 	if err != nil {
 		return err
@@ -90,7 +97,7 @@ func (s *Service) createGuarded(
 	}
 	state, err := s.sender.CreateGuardedTreasury(ctx, r.scope, api.CreateGuardedParams{
 		Label: label, Members: wallets, Together: together, Alone: alone, Asset: asset,
-		Payees: recipients, Beyond: beyond, By: identity,
+		Also: also, Payees: recipients, Beyond: beyond, By: identity,
 	})
 	if handled, failed := s.refusedOnChain(ctx, r, store.Treasury{Label: label}, err); handled || failed != nil {
 		return failed
@@ -105,6 +112,27 @@ func (s *Service) createGuarded(
 	b.WriteString("\n\nThe network checks every payment against these rules. stelfin is not one of the " +
 		"signers, so it cannot pay anything out by itself, or change a rule. /deposit puts money in.")
 	return r.reply(ctx, b.String())
+}
+
+// allowances reads also:, as in XLM=100,EURC:G…=50. wrong is what to say about
+// a line that could not be read.
+func (s *Service) allowances(text string) (out []api.Allowance, wrong string, err error) {
+	for _, part := range strings.FieldsFunc(text, func(c rune) bool { return c == ',' || c == ';' }) {
+		name, sum, ok := strings.Cut(part, "=")
+		if !ok || strings.TrimSpace(name) == "" {
+			return nil, fmt.Sprintf("I couldn't read %q as an asset and an amount of it. They look like also:XLM=100,EURC:G…=50", part), nil
+		}
+		alone, err := money.Parse(strings.TrimSpace(sum))
+		if err != nil || alone <= 0 {
+			return nil, amountRefusal(sum, "what one member may pay alone in a day"), nil
+		}
+		asset, err := s.sender.TreasuryAsset(name)
+		if err != nil {
+			return nil, "", err
+		}
+		out = append(out, api.Allowance{Asset: asset, Alone: alone})
+	}
+	return out, "", nil
 }
 
 // smallCount reads a count of people.
@@ -129,7 +157,7 @@ func (s *Service) describeGuarded(state *api.GuardedState) string {
 		fmt.Fprintf(&b, "\n· %s", m)
 	}
 	for _, rule := range state.Rules {
-		name := s.sender.TokenName(rule.Token)
+		name := rule.Name
 		who := "Any one of them alone may pay"
 		if rule.Need != 1 {
 			who = fmt.Sprintf("Any %d of them may pay", rule.Need)
@@ -182,6 +210,9 @@ func (s *Service) payFromGuarded(ctx context.Context, r *request, treasury store
 	if !r.member.HasAddress() {
 		return s.needsWallet(ctx, r)
 	}
+	if parts := several(r.msg); parts != nil {
+		return s.sendSeveral(ctx, r, treasury, parts)
+	}
 	p, ok, err := s.heldPayment(ctx, r, treasury)
 	if err != nil || !ok {
 		return err
@@ -205,7 +236,7 @@ func (s *Service) payFromGuarded(ctx context.Context, r *request, treasury store
 
 // sendFromGuarded builds a payment to another chain.
 func (s *Service) sendFromGuarded(ctx context.Context, r *request, treasury store.Treasury, p asked) error {
-	sent, err := s.sender.SendGuarded(ctx, r.scope, treasury, r.member, p.to, p.amount)
+	sent, err := s.sender.SendGuarded(ctx, r.scope, treasury, r.member, []api.Outgoing{{To: p.to, Amount: p.amount}})
 	if handled, failed := s.refusedOnChain(ctx, r, treasury, err); handled || failed != nil {
 		return failed
 	}
@@ -214,6 +245,69 @@ func (s *Service) sendFromGuarded(ctx context.Context, r *request, treasury stor
 			p.amount.Display(), treasuryName(treasury), p.to, sent.Fee.Display(), sent.Arrives.Display()),
 		"\n\nIts rules let you make this one alone, and the network checks them again when it is sent. "+
 			"It can't be called back once it is. The page tells you when it arrives.")
+}
+
+// several splits /pay 5 to base:0x…, 3 to arc:0x… into its payments, or answers
+// nil for a line with one. A memo can have commas in it, and a line with one is
+// left for whoever reads a single payment to refuse.
+func several(m chat.Inbound) []string {
+	extra, rest := named(m, "treasury", "asset")
+	line := strings.Join(rest, " ")
+	if amount, to := strings.TrimSpace(m.Options["amount"]), strings.TrimSpace(m.Options["to"]); amount != "" && to != "" {
+		line = amount + " to " + to
+	}
+	if !strings.Contains(line, ",") || m.Options["memo"] != "" || strings.Contains(strings.ToLower(line), "memo:") {
+		return nil
+	}
+	var parts []string
+	for _, part := range strings.Split(line, ",") {
+		if part = strings.TrimSpace(part); part == "" {
+			continue
+		}
+		if asset := extra["asset"]; asset != "" {
+			part += " asset:" + asset
+		}
+		parts = append(parts, part)
+	}
+	return parts
+}
+
+// sendSeveral builds several payments to other chains as one, so that one
+// signature makes all of them.
+func (s *Service) sendSeveral(ctx context.Context, r *request, treasury store.Treasury, parts []string) error {
+	var (
+		payments []api.Outgoing
+		total    money.Stroops
+		b        strings.Builder
+	)
+	for _, part := range parts {
+		one := *r
+		one.msg.Options, one.msg.Args = nil, part
+		p, ok, err := s.heldPayment(ctx, &one, treasury)
+		if err != nil || !ok {
+			return err
+		}
+		if p.memo != "" {
+			return r.reply(ctx, fmt.Sprintf("I couldn't read %q as one payment. Several look like: "+
+				"/pay 5 to base:0x…, 3 to arc:0x…", part))
+		}
+		if !p.beyond {
+			return r.reply(ctx, "I can only put payments to other chains together. Those on Stellar go one at a time, "+
+				"so ask for each of those by itself.")
+		}
+		payments = append(payments, api.Outgoing{To: p.to, Amount: p.amount})
+		total += p.amount
+		fmt.Fprintf(&b, "\n· %s to %s", p.amount.Display(), p.to)
+	}
+	sent, err := s.sender.SendGuarded(ctx, r.scope, treasury, r.member, payments)
+	if handled, failed := s.refusedOnChain(ctx, r, treasury, err); handled || failed != nil {
+		return failed
+	}
+	return s.callLink(ctx, r, sent.PreparedCall,
+		fmt.Sprintf("To send %s USDC from %s, as %d payments:%s\n\nThe bridge and delivery cost up to %s of it, so about %s arrives.",
+			total.Display(), treasuryName(treasury), len(payments), b.String(), sent.Fee.Display(), sent.Arrives.Display()),
+		"\n\nIts rules let you make these alone, and one signature makes all of them. The network checks each one, "+
+			"and if it refuses any, none is sent. They can't be called back once they are. The page tells you as each arrives.")
 }
 
 // guardRefusalText is what a guarded treasury's refusal means to the person who

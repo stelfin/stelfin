@@ -85,13 +85,19 @@ test("no price is not a price", async () => {
 test("a delivery is waiting until Circle says it is not", async () => {
   const tx = "ab".repeat(32);
   const hash = `0x${"cd".repeat(32)}`;
-  const at = (m) => setup({ circle: Response.json({ messages: [{ decodedMessage: { destinationDomain: "6" }, ...m }] }) }).bridge.delivery(tx);
-  assert.deepEqual(await setup({ circle: new Response("", { status: 404 }) }).bridge.delivery(tx), { state: "waiting" });
+  const to = (domain, mintRecipient) => ({ decodedMessage: { destinationDomain: domain, decodedMessageBody: { mintRecipient } } });
+  const report = async (...messages) =>
+    (await setup({ circle: Response.json({ messages }) }).bridge.delivery(tx)).payments;
+  const at = async (m) => (await report({ ...to("6", FRIEND), ...m }))[0];
+  assert.deepEqual(await setup({ circle: new Response("", { status: 404 }) }).bridge.delivery(tx), { payments: [] });
+  assert.deepEqual(await report({ decodedMessage: null, status: "pending_confirmations" }), [], "not read yet");
   assert.equal((await at({ forwardState: "PENDING" })).state, "waiting");
   assert.equal((await at({ forwardState: "FAILED" })).state, "failed");
   assert.deepEqual(await at({ forwardState: "CONFIRMED", forwardTxHash: hash }), {
-    state: "arrived", chain: "Base", tx: hash, link: `https://sepolia.basescan.org/tx/${hash}`,
+    state: "arrived", chain: "Base", domain: 6, address: FRIEND, link: `https://sepolia.basescan.org/tx/${hash}`,
   });
+  const both = await report({ ...to("6", FRIEND), forwardState: "COMPLETE", forwardTxHash: hash }, to("26", FRIEND));
+  assert.deepEqual(both.map((d) => [d.chain, d.state]), [["Base", "arrived"], ["Arc", "waiting"]]);
   assert.equal((await at({ forwardState: "COMPLETE", forwardTxHash: "javascript:1" })).link, "");
   await assert.rejects(setup().bridge.delivery("../x"), refused("bad_transaction"));
 });

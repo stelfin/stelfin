@@ -173,11 +173,14 @@ func TestWhatTheHelperSaysIsToldApart(t *testing.T) {
 	if _, err := helper(t, 200, map[string]any{"domain": 1, "recipient": ""}).Check(ctx, friend); !errors.Is(err, ErrNotAsked) {
 		t.Errorf("another address: %v", err)
 	}
-	at, err := helper(t, 200, Delivery{State: Arrived, Chain: "Base", Link: "javascript:1"}).Delivery(ctx, "ab")
-	if err != nil || at.State != Arrived || at.Link != "" {
-		t.Errorf("a delivery: %+v, %v", at, err)
+	report := func(d ...Delivery) map[string]any { return map[string]any{"payments": d} }
+	at, err := helper(t, 200, report(
+		Delivery{State: Arrived, Chain: "Base", Domain: 6, Link: "javascript:1"}, Delivery{State: Waiting, Domain: 26},
+	)).Deliveries(ctx, "ab")
+	if err != nil || len(at) != 2 || at[0].State != Arrived || at[0].Link != "" || at[1].Domain != 26 {
+		t.Errorf("deliveries: %+v, %v", at, err)
 	}
-	if _, err := helper(t, 200, Delivery{State: "perhaps"}).Delivery(ctx, "ab"); !errors.Is(err, ErrUnavailable) {
+	if _, err := helper(t, 200, report(Delivery{State: "perhaps"})).Deliveries(ctx, "ab"); !errors.Is(err, ErrUnavailable) {
 		t.Errorf("no state there is: %v", err)
 	}
 	for _, base := range []string{"", "helper:8090", "ftp://helper"} {

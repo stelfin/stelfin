@@ -352,15 +352,14 @@ test("a payment from a treasury that asks a member for anything more is refused"
   refused({ from: ELSEWHERE }, /more than your own authority|somebody other than you/);
 });
 
-const BRIDGE = Object.keys(treasury.BRIDGES)[0];
-const MESSENGER = treasury.BRIDGES[BRIDGE];
+const { batcher: BATCHER, bridge: BRIDGE, messenger: MESSENGER } = treasury.ROUTE;
 const FRIEND = Buffer.from("0".repeat(24) + "9f1b2c3d4e5f60718293a4b5c6d7e8f901234567", "hex");
 const bytes = (b) => xdr.ScVal.scvBytes(b);
 const FORWARD = Buffer.concat([Buffer.from("cctp-forward"), Buffer.alloc(20)]);
 
 // What sending to another chain carries: the request, and the three calls the
 // treasury authorises under it. Each value can be swapped for a wrong one.
-function sending(change = {}) {
+function payment(change = {}) {
   const usdc = change.token || USDC;
   const v = {
     user: addr(TREASURY), amount: i128(50000000n), domain: u32(6), to: bytes(FRIEND), most: i128(554070n), needs: false,
@@ -383,17 +382,32 @@ function sending(change = {}) {
       addr(TREASURY), v.burned, v.burnDomain, v.burnTo, addr(usdc), v.finisher, v.delivery, u32(2000), v.hook,
     ]),
   ];
-  const auth = [
-    by(TREASURY, covers(BRIDGE, "bridge", [request], (change.calls || ((x) => x))(calls))),
-    by(null, change.check || covers(TREASURY, "__check_auth", [memo()])),
-  ];
+  return { request, authorised: covers(BRIDGE, "bridge", [request], (change.calls || ((x) => x))(calls)) };
+}
+
+function signing(contract, name, args, authorised, change) {
+  const auth = [by(TREASURY, authorised), by(null, change.check || covers(TREASURY, "__check_auth", [memo()]))];
   const account = new StellarSdk.Account(me.publicKey(), "1");
   const envelopeXDR = new StellarSdk.TransactionBuilder(account, { fee: "100", networkPassphrase: NETWORK })
-    .addOperation(invoke(change.bridge || BRIDGE, "bridge", [request], auth))
+    .addOperation(invoke(contract, name, args, auth))
     .setTimeout(240)
     .build()
     .toXDR();
   return read(describe.describeTx(envelopeXDR, NETWORK), { approvals: treasury.approvals(envelopeXDR, NETWORK) });
+}
+
+function sending(change = {}) {
+  const { request, authorised } = payment(change);
+  return signing(change.bridge || BRIDGE, "bridge", [request], authorised, change);
+}
+
+// Several at once: the same requests in a list, and the same calls to the
+// bridge under one call to the batcher.
+function sendingAll(payments, change = {}) {
+  const made = payments.map(payment);
+  const args = [addr(change.payer || TREASURY), xdr.ScVal.scvVec(made.map((p) => p.request))];
+  const calls = (change.under || ((x) => x))(made.map((p) => p.authorised));
+  return signing(BATCHER, change.name || "batch", args, covers(BATCHER, "batch", change.args || args, calls), change);
 }
 
 test("a payment to another chain is read as that, fees and all", () => {
@@ -441,12 +455,51 @@ test("a payment to another chain that is not one payment all through is refused"
   }
 });
 
+const OTHER = bytes(Buffer.concat([Buffer.alloc(12), Buffer.alloc(20, 5)]));
+const ONARC = { domain: u32(26), burnDomain: u32(26), to: OTHER, burnTo: OTHER };
+
+test("several payments to other chains are read one by one", () => {
+  const out = sendingAll([{}, ONARC]);
+  assert.strictEqual(out.kind, "send");
+  assert.strictEqual(out.heading, "Send 2 payments to Base and Arc");
+  assert.deepStrictEqual(out.rows.map((r) => [r.label, r.value, r.note]), [
+    ["5.00 USDC to", "0x9f1b2c3d4e5f60718293a4b5c6d7e8f901234567", "on Base, where about 4.944593 arrives"],
+    ["5.00 USDC to", "0x" + "05".repeat(20), "on Arc, where about 4.944593 arrives"],
+    ["In all", "10.00 USDC", undefined],
+    ["Fees", "up to 0.110814 USDC", "the bridge's, and Circle's for delivering it"],
+    ["Token", USDC, out.rows[4].note],
+  ]);
+  assert.deepStrictEqual(out.payments.map((p) => [p.domain, p.chain]), [[6, "Base"], [26, "Arc"]]);
+  assert.match(out.what, /If they do not let one member make any of them, none is made/);
+});
+
+test("a batch with anything else in it is refused", () => {
+  const part = /not part of this payment/;
+  const two = [{}, ONARC];
+  for (const [what, make, pattern] of [
+    ["one more call to the bridge", () => sendingAll(two, { under: (c) => [...c, payment({ to: OTHER, burnTo: OTHER }).authorised] }), part],
+    ["one fewer", () => sendingAll(two, { under: ([a]) => [a] }), part],
+    ["in another order", () => sendingAll(two, { under: ([a, b]) => [b, a] }), part],
+    ["a call that is not to the bridge", () => sendingAll(two, { under: ([a]) => [a, covers(USDC, "transfer", [addr(TREASURY), addr(ELSEWHERE), i128(1n)])] }), part],
+    ["a second payment that burns to somebody else", () => sendingAll([{}, { ...ONARC, burnTo: bytes(FRIEND) }]), part],
+    ["a second payment with a call too many", () => sendingAll([{}, { ...ONARC, calls: (c) => [...c, covers(ELSEWHERE, "anything", [])] }]), part],
+    ["a payment to nowhere known", () => sendingAll([{}, { ...ONARC, domain: u32(5) }]), /chain this page does not know/],
+    ["the same address twice", () => sendingAll([{}, {}]), /same address twice/],
+    ["a list of one", () => sendingAll([{}]), /not a list of payments/],
+    ["another payer", () => sendingAll(two, { payer: ELSEWHERE }), /not paid by this treasury/],
+    ["another function", () => sendingAll(two, { name: "drain" }), /other than a payment/],
+    ["another list authorised", () => sendingAll(two, { args: [addr(TREASURY), xdr.ScVal.scvVec([])] }), /not this payment/],
+    ["more asked of the member", () => sendingAll(two, { check: covers(USDC, "transfer", [addr(me.publicKey()), addr(ELSEWHERE), i128(5n)]) }), /more than this payment/],
+  ]) {
+    assert.throws(make, pattern, what);
+  }
+});
+
 test("the pinned bridge is the one the bridge policy was created with", () => {
   const { contracts } = JSON.parse(
     fs.readFileSync(path.join(__dirname, "..", "..", "contracts", "deployments.json"), "utf8")
   );
-  const { bridge, messenger } = contracts.bridge_policy.networks.testnet.constructor;
-  assert.deepStrictEqual(treasury.BRIDGES, { [bridge]: messenger });
+  assert.deepStrictEqual(treasury.ROUTE, contracts.bridge_policy.networks.testnet.constructor);
 });
 
 test("the chains are the ones the server sends to", () => {

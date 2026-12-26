@@ -177,17 +177,29 @@ export function createBridge({ net, stellar = sorobanReader(net), fetch = global
     };
   }
 
-  /** Where a payment that left in a Stellar transaction has got to. */
+  /** Where each payment that left in a Stellar transaction has got to. */
   async function delivery(tx) {
     if (!/^[0-9a-f]{64}$/.test(tx)) throw new Refusal("bad_transaction", "That is not a transaction.");
-    const message = (await circle(`/v2/messages/27?transactionHash=${tx}`))?.messages?.[0];
-    if (!message) return { state: "waiting" };
-    const chain = net.chains.find((c) => c.domain === Number(message.decodedMessage?.destinationDomain));
+    const messages = (await circle(`/v2/messages/27?transactionHash=${tx}`))?.messages ?? [];
+    // Circle lists a message before it has read it.
+    return { payments: messages.filter((m) => m.decodedMessage?.decodedMessageBody).map(reported) };
+  }
+
+  function reported(message) {
+    const { destinationDomain, decodedMessageBody } = message.decodedMessage;
+    const domain = Number(destinationDomain);
+    const chain = net.chains.find((c) => c.domain === domain);
     const forward = String(message.forwardState ?? "").toUpperCase();
     // CONFIRMED is in a block there. COMPLETE comes when that block is final.
     const state = forward === "CONFIRMED" || forward === "COMPLETE" ? "arrived" : forward === "FAILED" ? "failed" : "waiting";
     const hash = /^0x[0-9a-fA-F]{64}$/.test(message.forwardTxHash ?? "") ? message.forwardTxHash : "";
-    return { state, chain: chain?.name ?? "", tx: hash, link: chain && hash ? `${chain.explorer}/tx/${hash}` : "" };
+    return {
+      state,
+      chain: chain?.name ?? "",
+      domain,
+      address: String(decodedMessageBody.mintRecipient).toLowerCase(),
+      link: chain && hash ? `${chain.explorer}/tx/${hash}` : "",
+    };
   }
 
   return { recipient, prepare, delivery };

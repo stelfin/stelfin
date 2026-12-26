@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"math/big"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -1032,6 +1033,17 @@ func (s *Service) LoadMemberCall(ctx context.Context, scope Scope, hash string) 
 	if s.cfg.Asset != nil && !s.cfg.Asset.IsNative() {
 		assets = append(assets, s.cfg.Asset)
 	}
+	if treasury.Kind == store.TreasuryGuarded {
+		// Its rules can be for assets this deployment does not deal in.
+		cfg, err := s.guardedOn()
+		if err != nil {
+			return nil, err
+		}
+		if named, err := s.namedToken(ctx, cfg, call.Contract); err == nil && named != nil && !slices.ContainsFunc(assets,
+			func(a txnbuild.Asset) bool { return sameAsset(a, named) }) {
+			assets = append(assets, named)
+		}
+	}
 	return &MemberCallView{Call: call, Treasury: treasury, Description: described, Assets: assets}, nil
 }
 
@@ -1285,6 +1297,18 @@ func (s *Service) contractBalance(ctx context.Context, treasury store.Treasury) 
 	assets := []txnbuild.Asset{txnbuild.NativeAsset{}}
 	if s.cfg.Asset != nil && !s.cfg.Asset.IsNative() {
 		assets = append(assets, s.cfg.Asset)
+	}
+	if treasury.Kind == store.TreasuryGuarded && cfg.Guarded != nil {
+		// And the ones its rules are for.
+		state, err := s.guardedState(ctx, cfg, treasury)
+		if err != nil {
+			return out, err
+		}
+		for _, rule := range state.Rules {
+			if rule.Asset != nil && !slices.ContainsFunc(assets, func(a txnbuild.Asset) bool { return sameAsset(a, rule.Asset) }) {
+				assets = append(assets, rule.Asset)
+			}
+		}
 	}
 	for _, asset := range assets {
 		token, err := s.settle.AssetContract(asset)

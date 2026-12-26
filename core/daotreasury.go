@@ -391,7 +391,7 @@ func (s *Service) refusalText(code treasuryabi.Code, treasury store.Treasury, me
 // createTreasury makes a treasury contract for this workspace.
 func (s *Service) createTreasury(ctx context.Context, r *request) error {
 	args, rest := named(r.msg, "name", "voting", "timelock", "quorum", "approval", "recipients",
-		"alone", "together", "asset")
+		"alone", "together", "asset", "also")
 	label := args["name"]
 	if label == "" && len(rest) > 0 {
 		label = rest[0]
@@ -407,7 +407,8 @@ func (s *Service) createTreasury(ctx context.Context, r *request) error {
 				"Or let each member pay small amounts without a vote: /create-treasury ops alone:500 together:2 "+
 				"makes one where anyone may pay up to 500 a day by themselves, and anything more takes two. "+
 				"With recipients: they may pay only those, and an address on another chain can be one: "+
-				"recipients:base:0x…")
+				"recipients:base:0x…\n\n"+
+				"It can hold several assets, each with its own amount: also:XLM=100,EURC:G…=50")
 	}
 	if !labelPattern(label) {
 		return r.reply(ctx, "A treasury's name is a short word: letters, digits and hyphens, starting with a letter.")
@@ -457,7 +458,7 @@ func (s *Service) createTreasury(ctx context.Context, r *request) error {
 		return r.reply(ctx, "Only a treasury with alone: can pay an address on another chain. "+
 			"Try: /create-treasury "+label+" alone:500 together:2 recipients:"+beyond[0])
 	}
-	for _, key := range []string{"together", "asset"} {
+	for _, key := range []string{"together", "asset", "also"} {
 		if _, ok := args[key]; ok {
 			return r.reply(ctx, fmt.Sprintf(
 				"%s: goes with alone:, which says what one member may pay without the others. "+
@@ -746,7 +747,7 @@ func (s *Service) heldPayment(ctx context.Context, r *request, treasury store.Tr
 				"%s can't pay another chain. A treasury made with alone: and recipients: there can.", treasuryName(treasury)))
 		}
 		if code := extra["asset"]; code != "" && !strings.EqualFold(code, "USDC") {
-			return asked{}, false, r.reply(ctx, "Only USDC can be sent to another chain.")
+			return asked{}, false, r.reply(ctx, "Only USDC can be sent to another chain. Anything else is paid on Stellar.")
 		}
 		return asked{amount: amount, to: destination, beyond: true, memo: args["memo"]}, true, nil
 	}
@@ -761,11 +762,20 @@ func (s *Service) heldPayment(ctx context.Context, r *request, treasury store.Tr
 		}
 		destination = saved
 	}
-	asset, err := s.sender.TreasuryAsset(extra["asset"])
+	asset, err := s.assetOf(ctx, r, treasury, extra["asset"])
 	if handled, failed := s.refusedOnChain(ctx, r, treasury, err); handled || failed != nil {
 		return asked{}, false, failed
 	}
 	return asked{amount: amount, asset: asset, to: destination, memo: args["memo"]}, true, nil
+}
+
+// assetOf reads an asset named for one treasury. A guarded one's rules name the
+// assets it pays in, so there a code alone can be enough.
+func (s *Service) assetOf(ctx context.Context, r *request, treasury store.Treasury, text string) (txnbuild.Asset, error) {
+	if treasury.Kind == store.TreasuryGuarded {
+		return s.sender.GuardedAsset(ctx, r.scope, treasury, text)
+	}
+	return s.sender.TreasuryAsset(text)
 }
 
 // allow proposes adding a recipient, and disallow removing one.
@@ -1227,7 +1237,7 @@ func (s *Service) deposit(ctx context.Context, r *request) error {
 	if err != nil || amount <= 0 {
 		return r.reply(ctx, amountRefusal(args["amount"], "an amount"))
 	}
-	asset, err := s.sender.TreasuryAsset(args["asset"])
+	asset, err := s.assetOf(ctx, r, treasury, args["asset"])
 	if handled, failed := s.refusedOnChain(ctx, r, treasury, err); handled || failed != nil {
 		return failed
 	}
@@ -1264,6 +1274,7 @@ func (s *Service) daoTreasuryCommands() []*command {
 				{Name: "alone", Description: "What one member may pay in a day without the others", Type: chat.OptString},
 				{Name: "together", Description: "With alone: how many must sign for anything more", Type: chat.OptString},
 				{Name: "asset", Description: "With alone: the asset it is in", Type: chat.OptString},
+				{Name: "also", Description: "With alone: other assets, each with its own amount: XLM=100,EURC:G…=50", Type: chat.OptString},
 			},
 			// Admin, as linking a treasury is. It confers nothing over the
 			// money: the contract that results has no admin at all.
