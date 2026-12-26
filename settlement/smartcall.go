@@ -4,7 +4,9 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/binary"
+	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/stellar/go-stellar-sdk/txnbuild"
 )
@@ -24,7 +26,15 @@ type SmartCallRequest struct {
 	// members it lists. The account's own policies decide whether one is enough.
 	Rule        uint32
 	RuleSigners []string
+	// MaxCalls is the most calls the account may be asked to authorise: the one
+	// it makes, and those made under it in its name. All are checked against
+	// Rule. Zero is one.
+	MaxCalls int
 }
+
+// ErrTooManyCalls reports a call that does more in the account's name than
+// whoever asked for it expected.
+var ErrTooManyCalls = errors.New("settlement: the call does more in the account's name than was expected")
 
 // PrepareSmartCall builds a call that a smart account makes on the authority of
 // the member who sends it, who signs an ordinary transaction and nothing else.
@@ -57,12 +67,19 @@ func (c *Client) PrepareSmartCall(ctx context.Context, req SmartCallRequest) (*P
 	if err != nil {
 		return nil, err
 	}
+	asks, err := CallsAsked(asked, req.Account)
+	if err != nil {
+		return nil, err
+	}
+	if asks > max(req.MaxCalls, 1) {
+		return nil, fmt.Errorf("%w: %d", ErrTooManyCalls, asks)
+	}
 	nonce, err := newNonce()
 	if err != nil {
 		return nil, err
 	}
 	auth, err := c.BuildDelegatedAuth(DelegatedRequest{
-		Simulation: asked, Account: req.Account, ContextRuleIDs: []uint32{req.Rule},
+		Simulation: asked, Account: req.Account, ContextRuleIDs: slices.Repeat([]uint32{req.Rule}, asks),
 		RuleSigners: req.RuleSigners, Members: []string{req.Source}, Source: req.Source,
 		Nonce: nonce, CurrentLedger: asked.LatestLedger, ExpirationLedger: asked.LatestLedger + smartAuthLedgers,
 	})
@@ -81,6 +98,21 @@ func (c *Client) PrepareSmartCall(ctx context.Context, req SmartCallRequest) (*P
 		return nil, err
 	}
 	return &PreparedCall{Transaction: assembled, Simulation: sim}, nil
+}
+
+// CallsAsked counts the calls a simulation says an account would authorise. None is
+// left for BuildDelegatedAuth to say.
+func CallsAsked(sim *Simulation, account string) (int, error) {
+	entries, err := decodeAuth(sim.Auth)
+	if err != nil {
+		return 0, err
+	}
+	for _, entry := range entries {
+		if isFor(entry, account) {
+			return invocations(entry.RootInvocation), nil
+		}
+	}
+	return 0, nil
 }
 
 // newNonce is a number no other authorisation from the same address has used.
