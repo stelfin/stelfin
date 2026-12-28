@@ -8,6 +8,10 @@ money. Discord is coming soon: the transport is built but no public bot runs
 it yet. To run your own, see
 [docs/running-locally.md](docs/running-locally.md).
 
+**Here from Stellar Hacks: Full Orbit?** See
+[what we built for it](#what-we-built-during-full-orbit), or
+[every commit since it began](https://github.com/stelfin/stelfin/compare/full-orbit-start...main).
+
 ## A group treasury its own bot cannot break
 
 A bot that runs a group's money is usually a bot the group has to trust. In
@@ -109,7 +113,11 @@ stelfin existed before Stellar Hacks: Full Orbit began on 14 December 2026: the
 bot, the signing pages, treasuries held by a classic multisig account, and
 treasuries whose members vote in a contract. The guarded treasury above is what
 this entry is about, and all of the following was written since then, some of it by
-the project's contributors (the commit history says who wrote what):
+the project's contributors (the commit history says who wrote what). The tag
+[`full-orbit-start`](https://github.com/stelfin/stelfin/tree/full-orbit-start) marks the last
+commit before the event opened, and
+[this comparison](https://github.com/stelfin/stelfin/compare/full-orbit-start...main) lists
+every commit after it:
 
 - the policy contracts and the treasury account in [`contracts/accounts`](contracts/accounts),
   built on OpenZeppelin's smart accounts, with the payee list stelfin's own;
