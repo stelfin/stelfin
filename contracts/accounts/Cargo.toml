@@ -10,8 +10,8 @@ members = ["bridge-policy", "payee-policy", "spending-policy", "threshold-policy
 [workspace.package]
 version = "0.1.0"
 edition = "2021"
-license = "Apache-2.0"
-repository = "https://github.com/ezedike-evan/stelfin"
+license = "MIT"
+repository = "https://github.com/stelfin/stelfin"
 
 [workspace.dependencies]
 # Pinned exactly, for the reason ../Cargo.toml gives: a contract's WASM hash is
