@@ -74,6 +74,40 @@ E2E_HOLD=10m make e2e
 
 That leaves the server up and writes links, and the signers' throwaway testnet
 seeds, to `e2e/e2e-hold.txt` — more are appended as each becomes possible.
+That file is gitignored. The seeds in it are for testnet accounts made for the
+run, and the next held run writes it afresh.
+
+`make e2e` runs every end-to-end test. To run one on its own:
+
+```bash
+go test -tags=e2e ./e2e/ -run '^TestContractTreasuryEndToEnd$' -count=1 -v
+```
+
+The others are `TestTreasuryPaymentEndToEnd`, `TestGuardedTreasuryEndToEnd`,
+`TestBankPayoutEndToEnd` and `TestCrosschainTreasuryEndToEnd`. The last is skipped
+until `make crosschain-deps` has installed the helper's packages.
+
+### Knobs
+
+Read by the tests, so they work with `make e2e` and with `go test`:
+
+| Variable | Default | What it changes |
+|---|---|---|
+| `E2E_HOLD` | unset: nothing is held (`15m` under `make e2e-browser`) | How long `TestTreasuryPaymentEndToEnd` keeps the server up for the pages to be walked, as a Go duration such as `10m`. |
+| `E2E_HOLD_FILE` | `e2e-hold.txt`, in `e2e/` | Where the links and throwaway seeds are written. A relative path is taken from `e2e/`. When this and `E2E_HOLD` are both set, the server's log goes to the same path with `.server.log` added. `make e2e-browser` sets its own, in a temporary directory. |
+| `E2E_DECODER` | unset: the OpenAI format | `anthropic` has the server speak Anthropic's wire format to the stand-in model. |
+| `E2E_FAKE_KMS` | unset: the server is given the operator's seed | Any value gives it a Cloud KMS key name instead, served by a stand-in, so the operator signs remotely. `TestBankPayoutEndToEnd` always uses the seed. |
+| `STELFIN_CHROME` | unset: the test signs without a browser | A Chrome binary for `TestCrosschainTreasuryEndToEnd` to sign its five-chain payment on the page with. |
+| `STELFIN_DEMO_RECORD` | unset: nothing is written | A file for the guarded and cross-chain tests to record each step and transaction hash in. `make demo-treasury` and `make demo-crosschain` set it. |
+
+Read by `make e2e-browser`:
+
+| Variable | Default | What it changes |
+|---|---|---|
+| `CHROME` | `google-chrome` | The browser that walks the pages. |
+| `E2E_DEVTOOLS_PORT` | `9333` | The port Chrome is driven through. Change it if something else is listening there. |
+| `GO` | `go` | The Go binary that runs the test. |
+| `NODE` | `node` | The Node binary that runs the walk. |
 
 ## Connectors
 
