@@ -2,6 +2,7 @@ import { Navbar } from "@/components/layout/navbar";
 import { Footer } from "@/components/layout/footer";
 import { Hero } from "@/components/sections/hero";
 import { TrustBand } from "@/components/sections/trust-band";
+import { ProofSection } from "@/components/sections/proof-section";
 import { HowItWorksSection } from "@/components/sections/how-it-works-section";
 import { ProposalsSection } from "@/components/sections/proposals-section";
 import { SecuritySection } from "@/components/sections/security-section";
@@ -18,6 +19,7 @@ export default function HomePage() {
       <main>
         <Hero />
         <TrustBand />
+        <ProofSection />
         <HowItWorksSection />
         <ProposalsSection />
         <SecuritySection />

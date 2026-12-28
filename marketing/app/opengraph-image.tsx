@@ -1,6 +1,6 @@
 import { ImageResponse } from "next/og";
 
-export const alt = "stelfin: run your DAO treasury from Telegram";
+export const alt = "stelfin: the group treasury its own bot can't break";
 export const size = { width: 1200, height: 630 };
 export const contentType = "image/png";
 
@@ -62,11 +62,11 @@ export default function Image() {
             maxWidth: 940,
           }}
         >
-          Run your DAO treasury from the chat you already use
+          The group treasury its own bot can&rsquo;t break
         </div>
 
         <div style={{ display: "flex", fontSize: 30, color: "#7dd6a0" }}>
-          Non-custodial Stellar operations, in Telegram. Discord soon
+          Rules agreed in Telegram, enforced by Stellar
         </div>
       </div>
     ),

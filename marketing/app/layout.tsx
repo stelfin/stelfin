@@ -8,9 +8,9 @@ const geist = Geist({ subsets: ["latin"], variable: "--font-sans", display: "swa
 
 const geistMono = Geist_Mono({ subsets: ["latin"], variable: "--font-mono", display: "swap" });
 
-const title = "stelfin: run your DAO treasury from Telegram";
+const title = "stelfin: the group treasury its own bot can't break";
 const description =
-  "Propose a payment in the group chat. Signers approve it on their own devices. No signer's key ever leaves their phone, and stelfin never holds one.";
+  "Agree who may spend what in your Telegram group. The rules live in the treasury's own account on Stellar, so the network enforces them, and stelfin never holds a key to it.";
 
 // Needed for the OG and Twitter image URLs to resolve to absolute addresses.
 // Without it Next emits relative paths, which every social scraper drops, and

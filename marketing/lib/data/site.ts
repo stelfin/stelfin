@@ -85,6 +85,7 @@ export const PRIMARY_CTA: Cta = TELEGRAM_CTA ?? DISCORD_CTA ?? SOURCE_CTA;
 export const SECONDARY_CTA: Cta | null = TELEGRAM_CTA && DISCORD_CTA ? DISCORD_CTA : null;
 
 export const NAV_LINKS = [
+  { href: "#proof", label: "Proof" },
   { href: "#how-it-works", label: "How it works" },
   { href: "#security", label: "Security" },
   ...(LIVE ? [{ href: "#try-it", label: "Try it" }] : []),

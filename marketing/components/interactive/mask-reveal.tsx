@@ -1,7 +1,7 @@
 "use client";
 
 import { motion, useInView, type Variants } from "framer-motion";
-import { useRef, type ElementType } from "react";
+import { Fragment, useRef, type ElementType } from "react";
 import { maskWord } from "@/lib/animation/variants";
 import { cn } from "@/lib/utils/cn";
 
@@ -9,6 +9,8 @@ interface MaskRevealProps {
   text: string;
   /** A substring of `text` to render in the accent color. */
   accent?: string;
+  /** Start the accent on a line of its own, at every width. */
+  accentOnNewLine?: boolean;
   as?: "h1" | "h2" | "h3" | "p" | "span";
   className?: string;
   delay?: number;
@@ -28,6 +30,7 @@ interface MaskRevealProps {
 export function MaskReveal({
   text,
   accent,
+  accentOnNewLine = false,
   as = "h2",
   className,
   delay = 0,
@@ -82,14 +85,19 @@ export function MaskReveal({
       className={cn("flex flex-wrap gap-x-[0.28em] gap-y-1", className)}
     >
       {words.map((item, i) => (
-        <span key={i} className="inline-block overflow-hidden pb-[0.12em]">
-          <motion.span
-            variants={maskWord}
-            className={cn("inline-block", item.accent && "text-accent")}
-          >
-            {item.w}
-          </motion.span>
-        </span>
+        <Fragment key={i}>
+          {accentOnNewLine && item.accent && !words[i - 1]?.accent && (
+            <span aria-hidden="true" className="h-0 basis-full" />
+          )}
+          <span className="inline-block overflow-hidden pb-[0.12em]">
+            <motion.span
+              variants={maskWord}
+              className={cn("inline-block", item.accent && "text-accent")}
+            >
+              {item.w}
+            </motion.span>
+          </span>
+        </Fragment>
       ))}
     </MotionTag>
   );

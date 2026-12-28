@@ -46,6 +46,12 @@ export const FAQS: FaqItem[] = [
       "No. stelfin can also create a treasury that is a contract on Stellar, which its members vote in. Each member votes from their own wallet; the contract counts the votes, holds the money, and makes a passed proposal wait before it is paid, so there is time to stop one. Nobody holds a key over it: not whoever created it, and not us.",
   },
   {
+    id: "guarded-treasury",
+    question: "What does it mean that the bot can't break the rules?",
+    answer:
+      "When a group makes a treasury with a daily limit and a list of who may be paid, those rules are written into the treasury's own account on Stellar. The network checks each payment against them and turns away anything else, whoever sent it. stelfin is not one of the signers. For now the chat can only make the payments one member may make alone: the account accepts a payment signed by two members, but the bot cannot collect the second signature yet, or change the rules once they are set.",
+  },
+  {
     id: "custodial",
     question: "Can stelfin move the treasury without us?",
     answer:

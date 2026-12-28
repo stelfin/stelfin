@@ -54,10 +54,10 @@ export function Navbar() {
   }, [open]);
 
   useEffect(() => {
-    // 768px is Tailwind's md, where the toggle and the menu both disappear.
+    // 1024px is Tailwind's lg, where the toggle and the menu both disappear.
     // Watching a wider breakpoint left a band of widths in which an open menu
     // vanished with the page still scroll-locked and nothing left to close it.
-    const mq = window.matchMedia("(min-width: 768px)");
+    const mq = window.matchMedia("(min-width: 1024px)");
     const onChange = (e: MediaQueryListEvent) => {
       if (e.matches) setOpen(false);
     };
@@ -79,7 +79,7 @@ export function Navbar() {
           <BrandMark />
         </Link>
 
-        <nav aria-label="Primary" className="hidden md:block">
+        <nav aria-label="Primary" className="hidden lg:block">
           <ul className="flex items-center gap-10 text-base font-medium text-fg-muted">
             {NAV_LINKS.map((link) => (
               <li key={link.href}>
@@ -92,7 +92,7 @@ export function Navbar() {
           </ul>
         </nav>
 
-        <div className="hidden md:block">
+        <div className="hidden lg:block">
           <MagneticCta href={PRIMARY_CTA.href} target="_blank" rel="noopener" className="text-base">
             {PRIMARY_CTA.label}
           </MagneticCta>
@@ -105,7 +105,7 @@ export function Navbar() {
           aria-expanded={open}
           aria-controls="mobile-nav"
           onClick={() => setOpen((v) => !v)}
-          className="relative grid h-10 w-10 place-items-center rounded-control text-fg transition-colors hover:bg-fg/5 md:hidden"
+          className="relative grid h-10 w-10 place-items-center rounded-control text-fg transition-colors hover:bg-fg/5 lg:hidden"
         >
           <span className="sr-only">Menu</span>
           <span aria-hidden="true" className="relative block h-4 w-5">
@@ -125,7 +125,7 @@ export function Navbar() {
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -8 }}
             transition={{ duration: 0.18, ease: "easeOut" }}
-            className="overscroll-contain md:hidden"
+            className="overscroll-contain lg:hidden"
           >
             <nav aria-label="Mobile" className="border-t border-line bg-bg/95 backdrop-blur-md">
               <ul className="flex flex-col gap-1 px-6 py-4 text-base font-semibold text-fg-muted">
