@@ -90,6 +90,11 @@ type Config struct {
 	ApplicationID string
 	// APIURL overrides the REST root, for tests.
 	APIURL string
+	// DevGuildID registers commands to this guild instead of globally, for
+	// iterating on command definitions in a private test server. Optional:
+	// empty keeps global registration. Must be a Discord snowflake (digits
+	// only).
+	DevGuildID string
 	// HTTPClient overrides the client used for outbound calls.
 	HTTPClient *http.Client
 	// Recipients answers autocomplete for saved recipients. Optional: without
@@ -122,6 +127,7 @@ type Transport struct {
 	botToken      string
 	applicationID string
 	apiURL        string
+	devGuildID    string
 	http          *http.Client
 	now           func() time.Time
 	recipients    Recipients
@@ -147,6 +153,9 @@ func New(cfg Config) (*Transport, error) {
 	if strings.TrimSpace(cfg.ApplicationID) == "" {
 		return nil, errors.New("discord: application id is required")
 	}
+	if cfg.DevGuildID != "" && !isSnowflake(cfg.DevGuildID) {
+		return nil, errors.New("discord: dev guild id must be a Discord snowflake — digits only")
+	}
 
 	apiURL := cfg.APIURL
 	if apiURL == "" {
@@ -165,6 +174,7 @@ func New(cfg Config) (*Transport, error) {
 		botToken:      cfg.BotToken,
 		applicationID: cfg.ApplicationID,
 		apiURL:        strings.TrimSuffix(apiURL, "/"),
+		devGuildID:    cfg.DevGuildID,
 		http:          client,
 		now:           now,
 		recipients:    cfg.Recipients,
@@ -651,7 +661,9 @@ type applicationCommandOption struct {
 // RegisterCommands publishes the command set.
 //
 // A bulk overwrite, so a command removed from the code disappears from the
-// guild rather than lingering as something a member can still invoke.
+// guild rather than lingering as something a member can still invoke. When a
+// development guild is configured the overwrite is scoped to that guild, so a
+// bot's global commands are left alone.
 func (d *Transport) RegisterCommands(ctx context.Context, cmds []chat.Command) error {
 	if err := ValidateCommands(cmds); err != nil {
 		return err
@@ -679,8 +691,26 @@ func (d *Transport) RegisterCommands(ctx context.Context, cmds []chat.Command) e
 		}
 		out = append(out, entry)
 	}
-	return d.call(ctx, http.MethodPut,
-		"/applications/"+d.applicationID+"/commands", out, true)
+	path := "/applications/" + d.applicationID + "/commands"
+	if d.devGuildID != "" {
+		path = "/applications/" + d.applicationID + "/guilds/" + d.devGuildID + "/commands"
+	}
+	return d.call(ctx, http.MethodPut, path, out, true)
+}
+
+// isSnowflake reports whether s is a Discord snowflake: a non-empty run of
+// ASCII digits. Kept here as well as in config so a transport built directly
+// cannot splice anything else into the REST path.
+func isSnowflake(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 func optionType(t chat.OptionType) int {

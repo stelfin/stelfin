@@ -193,6 +193,12 @@ type Config struct {
 	// operator runs or a test: Discord offers nothing to self-host. Held to
 	// https unless it is this machine, because the bot token is sent to it.
 	DiscordAPIURL string
+	// DiscordDevGuildID registers Discord slash commands only to this guild
+	// instead of globally, so a contributor iterating on command definitions
+	// in a private test server does not overwrite the bot's global commands.
+	// Optional, and a development aid only: must be a Discord snowflake (digits
+	// only) and is refused on the public network.
+	DiscordDevGuildID string
 
 	// ReadOnly is the deployment-wide kill switch. Everything that reads keeps
 	// working; nothing new is built and nothing is submitted to the network.
@@ -328,11 +334,12 @@ func load(getenv func(string) string) (*Config, error) {
 		DecoderAPIKey:        strings.TrimSpace(getenv("STELFIN_DECODER_API_KEY")),
 		DecoderModel:         strings.TrimSpace(getenv("STELFIN_DECODER_MODEL")),
 
-		DiscordAPIURL: strings.TrimSpace(getenv("STELFIN_DISCORD_API_URL")),
-		ReadOnlyFile:  strings.TrimSpace(getenv("STELFIN_READONLY_FILE")),
-		MaxPayment:    strings.TrimSpace(getenv("STELFIN_MAX_PAYMENT")),
-		MaxDaily:      strings.TrimSpace(getenv("STELFIN_MAX_DAILY")),
-		MainnetAck:    strings.TrimSpace(getenv("STELFIN_MAINNET_ACK")),
+		DiscordAPIURL:     strings.TrimSpace(getenv("STELFIN_DISCORD_API_URL")),
+		DiscordDevGuildID: strings.TrimSpace(getenv("STELFIN_DISCORD_DEV_GUILD_ID")),
+		ReadOnlyFile:      strings.TrimSpace(getenv("STELFIN_READONLY_FILE")),
+		MaxPayment:        strings.TrimSpace(getenv("STELFIN_MAX_PAYMENT")),
+		MaxDaily:          strings.TrimSpace(getenv("STELFIN_MAX_DAILY")),
+		MainnetAck:        strings.TrimSpace(getenv("STELFIN_MAINNET_ACK")),
 	}
 
 	if raw := strings.TrimSpace(getenv("STELFIN_CONNECTOR_KEY")); raw != "" {
@@ -482,6 +489,16 @@ func (c *Config) validate() error {
 	if c.DiscordAPIURL != "" && !secureOrLocal(c.DiscordAPIURL) {
 		return errors.New(
 			"config: STELFIN_DISCORD_API_URL must be https — the bot token is sent to it")
+	}
+	if c.DiscordDevGuildID != "" {
+		if c.IsMainnet() {
+			return errors.New(
+				"config: STELFIN_DISCORD_DEV_GUILD_ID is a development aid and is refused on the public network")
+		}
+		if !isSnowflake(c.DiscordDevGuildID) {
+			return errors.New(
+				"config: STELFIN_DISCORD_DEV_GUILD_ID must be a Discord snowflake — digits only")
+		}
 	}
 	for name, value := range map[string]string{
 		"STELFIN_MAX_PAYMENT": c.MaxPayment, "STELFIN_MAX_DAILY": c.MaxDaily,
@@ -673,6 +690,21 @@ func secureOrLocal(raw string) bool {
 	return false
 }
 
+// isSnowflake reports whether s is a Discord snowflake: a non-empty run of
+// ASCII digits. Discord's are decimal 64-bit integers; allowing nothing else
+// also keeps anything that could alter a REST path out of it.
+func isSnowflake(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
 // hasWebhookBaseURL reports whether baseURL is a public https origin that
 // configures a Telegram webhook URL. Mirrors internal/app's telegramWebhookURL.
 func hasWebhookBaseURL(raw string) bool {
@@ -715,28 +747,29 @@ func (c *Config) Redacted() map[string]any {
 		network = "public"
 	}
 	return map[string]any{
-		"http_addr":      c.HTTPAddr,
-		"base_url":       c.BaseURL,
-		"network":        network,
-		"horizon_url":    c.HorizonURL,
-		"soroban_rpc":    c.HasSoroban(),
-		"asset":          c.AssetCode + ":" + c.AssetIssuer,
-		"telegram":       c.HasTelegram(),
-		"telegram_poll":  c.TelegramPoll,
-		"discord":        c.HasDiscord(),
-		"slack":          c.HasSlack(),
-		"web_auth":       c.HasWebAuth(),
-		"decoder_effort": c.DecoderEffort,
-		"decoder":        c.DecoderKind(),
-		"decoder_model":  c.DecoderModel,
-		"read_only":      c.ReadOnly,
-		"read_only_file": c.ReadOnlyFile,
-		"connector_key":  len(c.ConnectorKey) > 0,
-		"contract_calls": c.ContractCalls,
-		"google_sheets":  len(c.GoogleServiceAccount) > 0,
-		"max_payment":    c.MaxPayment,
-		"max_daily":      c.MaxDaily,
-		"shutdown_grace": c.ShutdownGrace.String(),
+		"http_addr":         c.HTTPAddr,
+		"base_url":          c.BaseURL,
+		"network":           network,
+		"horizon_url":       c.HorizonURL,
+		"soroban_rpc":       c.HasSoroban(),
+		"asset":             c.AssetCode + ":" + c.AssetIssuer,
+		"telegram":          c.HasTelegram(),
+		"telegram_poll":     c.TelegramPoll,
+		"discord":           c.HasDiscord(),
+		"discord_dev_guild": c.DiscordDevGuildID != "",
+		"slack":             c.HasSlack(),
+		"web_auth":          c.HasWebAuth(),
+		"decoder_effort":    c.DecoderEffort,
+		"decoder":           c.DecoderKind(),
+		"decoder_model":     c.DecoderModel,
+		"read_only":         c.ReadOnly,
+		"read_only_file":    c.ReadOnlyFile,
+		"connector_key":     len(c.ConnectorKey) > 0,
+		"contract_calls":    c.ContractCalls,
+		"google_sheets":     len(c.GoogleServiceAccount) > 0,
+		"max_payment":       c.MaxPayment,
+		"max_daily":         c.MaxDaily,
+		"shutdown_grace":    c.ShutdownGrace.String(),
 		// Secrets are named, never valued, so a startup log confirms they were
 		// supplied without disclosing them.
 		"secrets_present": "treasury seed, confirm secret",

@@ -688,3 +688,65 @@ func TestTelegramPollConfig(t *testing.T) {
 		}
 	})
 }
+
+// TestDiscordDevGuildIDConfig: guild-scoped command registration is a
+// development aid, so the id must be a snowflake and must never be accepted on
+// the public network.
+func TestDiscordDevGuildIDConfig(t *testing.T) {
+	t.Run("unset by default", func(t *testing.T) {
+		withEnv(t, validEnv(t))
+		cfg, err := Load()
+		if err != nil {
+			t.Fatalf("Load: %v", err)
+		}
+		if cfg.DiscordDevGuildID != "" {
+			t.Errorf("DiscordDevGuildID = %q, want empty", cfg.DiscordDevGuildID)
+		}
+	})
+
+	t.Run("valid on testnet", func(t *testing.T) {
+		env := validEnv(t)
+		env["STELFIN_DISCORD_DEV_GUILD_ID"] = "123456789012345678"
+		withEnv(t, env)
+		cfg, err := Load()
+		if err != nil {
+			t.Fatalf("Load: %v", err)
+		}
+		if cfg.DiscordDevGuildID != "123456789012345678" {
+			t.Errorf("DiscordDevGuildID = %q, want the configured guild", cfg.DiscordDevGuildID)
+		}
+	})
+
+	for _, value := range []string{"not-a-number", "123456789012345678x", "123 456", "-123", "123/456"} {
+		t.Run("refused non-numeric "+value, func(t *testing.T) {
+			env := validEnv(t)
+			env["STELFIN_DISCORD_DEV_GUILD_ID"] = value
+			withEnv(t, env)
+			_, err := Load()
+			if err == nil {
+				t.Fatalf("STELFIN_DISCORD_DEV_GUILD_ID=%q was accepted", value)
+			}
+			if !strings.Contains(err.Error(), "STELFIN_DISCORD_DEV_GUILD_ID") {
+				t.Errorf("error does not name the variable: %v", err)
+			}
+		})
+	}
+
+	t.Run("refused on mainnet", func(t *testing.T) {
+		env := validEnv(t)
+		env["STELFIN_NETWORK"] = "public"
+		env["STELFIN_HORIZON_URL"] = "https://horizon.stellar.org"
+		env["STELFIN_MAINNET_ACK"] = MainnetAcknowledgement
+		env["STELFIN_MAX_PAYMENT"] = "25000"
+		env["STELFIN_MAX_DAILY"] = "100000"
+		env["STELFIN_DISCORD_DEV_GUILD_ID"] = "123456789012345678"
+		withEnv(t, env)
+		_, err := Load()
+		if err == nil {
+			t.Fatal("expected STELFIN_DISCORD_DEV_GUILD_ID to be refused on mainnet")
+		}
+		if !strings.Contains(err.Error(), "STELFIN_DISCORD_DEV_GUILD_ID") {
+			t.Errorf("error does not name the variable: %v", err)
+		}
+	})
+}

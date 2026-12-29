@@ -185,6 +185,14 @@ the way that always works.
 Discord delivers a bot nothing but slash commands, so a sentence is sent with
 `/send`. Every reply is visible only to whoever asked.
 
+During development, set `STELFIN_DISCORD_DEV_GUILD_ID` to the id of a private
+test server (enable Developer Mode, right-click the server, **Copy Server ID**)
+to register the slash commands only in that server instead of overwriting the
+bot's global commands. A server id is a snowflake: digits only. Guild commands
+also show changes immediately, so edits to a command's name, description or
+options appear in that server right away. It is refused on the public network
+(`STELFIN_NETWORK=public`); leave it unset in production.
+
 `STELFIN_BASE_URL` is the origin every signing link is minted under. If it
 points anywhere other than where this server is reachable, the links in the
 bot's replies open somebody else's page.

@@ -24,8 +24,9 @@ import (
 )
 
 const (
-	testAppID    = "111111111111111111"
-	testBotToken = "bot-token-not-a-real-one"
+	testAppID      = "111111111111111111"
+	testDevGuildID = "222222222222222222"
+	testBotToken   = "bot-token-not-a-real-one"
 )
 
 // signer holds the keypair a test signs deliveries with, standing in for
@@ -192,6 +193,18 @@ func TestNewValidatesCredentials(t *testing.T) {
 	} {
 		if _, err := New(cfg); err == nil {
 			t.Errorf("%s: accepted", name)
+		}
+	}
+}
+
+func TestNewRejectsANonNumericDevGuildID(t *testing.T) {
+	s := newSigner(t)
+	valid := hex.EncodeToString(s.public)
+	for _, id := range []string{"not-a-number", "123/456", "123 456", "-123", "0x10"} {
+		if _, err := New(Config{
+			PublicKey: valid, BotToken: "t", ApplicationID: "a", DevGuildID: id,
+		}); err == nil {
+			t.Errorf("dev guild id %q was accepted", id)
 		}
 	}
 }
@@ -703,6 +716,47 @@ func TestRegisterCommandsOverwritesInBulk(t *testing.T) {
 				t.Errorf("options were lost: %v", c)
 			}
 		}
+	}
+}
+
+// TestRegisterCommandsTargetsTheDevGuildWhenSet: registering to one guild
+// leaves the bot's global commands alone, which is what lets a contributor
+// iterate on command definitions in a private test server.
+func TestRegisterCommandsTargetsTheDevGuildWhenSet(t *testing.T) {
+	api := newStubAPI(t)
+	s := newSigner(t)
+	tr, err := New(Config{
+		PublicKey:     hex.EncodeToString(s.public),
+		BotToken:      testBotToken,
+		ApplicationID: testAppID,
+		APIURL:        api.server.URL,
+		HTTPClient:    api.server.Client(),
+		Now:           s.now,
+		DevGuildID:    testDevGuildID,
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+
+	err = tr.RegisterCommands(context.Background(), []chat.Command{
+		{Name: "balance", Description: "show balances", MinRole: chat.RoleObserver},
+	})
+	if err != nil {
+		t.Fatalf("RegisterCommands: %v", err)
+	}
+
+	calls := api.recorded()
+	if len(calls) != 1 {
+		t.Fatalf("made %d calls, want 1 bulk overwrite", len(calls))
+	}
+	if calls[0].Method != http.MethodPut {
+		t.Errorf("method = %s, want PUT", calls[0].Method)
+	}
+	if want := "/applications/" + testAppID + "/guilds/" + testDevGuildID + "/commands"; calls[0].Path != want {
+		t.Errorf("path = %s, want %s", calls[0].Path, want)
+	}
+	if calls[0].Auth != "Bot "+testBotToken {
+		t.Errorf("auth = %q, want the bot token", calls[0].Auth)
 	}
 }
 
