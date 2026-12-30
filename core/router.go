@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/stelfin/stelfin/api"
 	"github.com/stelfin/stelfin/chat"
@@ -122,7 +123,12 @@ func (s *Service) Handle(ctx context.Context, m chat.Inbound, out api.Replier, l
 		// there. Nothing of the error itself goes in the reply — it can carry
 		// addresses, SQL and upstream URLs. What it carries is a reference to
 		// the message's request ID, which the returned error is logged with.
-		if replyErr := req.reply(ctx, api.WithReference(ctx, commandFailedReply)); replyErr != nil {
+		//
+		// It goes on a deadline of its own: running out of time is one of the
+		// ways to get here, and a reply on the spent deadline is never sent.
+		replyCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), failedReplyTimeout)
+		defer cancel()
+		if replyErr := req.reply(replyCtx, api.WithReference(ctx, commandFailedReply)); replyErr != nil {
 			return fmt.Errorf("%w (and the reply saying so failed: %v)", err, replyErr)
 		}
 		return err
@@ -211,6 +217,9 @@ func (s *Service) introduction() string {
 const readOnlyReply = "stelfin is in read-only mode right now, so I can't start or submit anything. " +
 	"Nothing is lost — proposals and their signatures are kept, and you can still look. " +
 	"Whoever runs this deployment turned it on, and will turn it off."
+
+// failedReplyTimeout bounds the reply that says a command failed.
+const failedReplyTimeout = 10 * time.Second
 
 // commandFailedReply is all a member is told when a command fails for a reason
 // that is not theirs. It promises only what is true of every command here:
