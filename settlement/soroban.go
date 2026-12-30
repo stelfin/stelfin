@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/creachadair/jrpc2"
 	"github.com/stellar/go-stellar-sdk/clients/rpcclient"
 	protocol "github.com/stellar/go-stellar-sdk/protocols/rpc"
 	"github.com/stellar/go-stellar-sdk/protocols/stellarcore"
@@ -172,6 +173,39 @@ func eventBytes(resp protocol.SimulateTransactionResponse) int {
 	return total
 }
 
+// rpcBusy is the code an RPC endpoint answers a simulation with when its queue
+// is full. Its message is "preflight queue full; retry later".
+const rpcBusy = jrpc2.Code(-32004)
+
+// simulateWaits is how long to wait before each further try at a simulation the
+// endpoint was too busy to run.
+var simulateWaits = []time.Duration{time.Second, 2 * time.Second, 4 * time.Second}
+
+// simulateWhenFree simulates, trying again while the endpoint says it is busy.
+//
+// The public testnet endpoint is shared, and refuses in bursts. Asking again is
+// safe because a simulation changes nothing; only that one refusal is retried,
+// since any other error is an answer. When every try is refused, the refusal is
+// also an ErrTryAgainLater.
+func (c *Client) simulateWhenFree(
+	ctx context.Context, req protocol.SimulateTransactionRequest,
+) (protocol.SimulateTransactionResponse, error) {
+	for try := 0; ; try++ {
+		resp, err := c.soroban.SimulateTransaction(ctx, req)
+		if err == nil || jrpc2.ErrorCode(err) != rpcBusy {
+			return resp, err
+		}
+		if try == len(simulateWaits) {
+			return resp, fmt.Errorf("%w: %w", ErrTryAgainLater, err)
+		}
+		select {
+		case <-ctx.Done():
+			return resp, ctx.Err()
+		case <-time.After(simulateWaits[try]):
+		}
+	}
+}
+
 // Simulate runs a contract call against current ledger state without submitting
 // it.
 //
@@ -191,7 +225,7 @@ func (c *Client) Simulate(ctx context.Context, tx *txnbuild.Transaction) (*Simul
 		return nil, fmt.Errorf("settlement: encode for simulation: %w", err)
 	}
 
-	resp, err := c.soroban.SimulateTransaction(ctx, protocol.SimulateTransactionRequest{
+	resp, err := c.simulateWhenFree(ctx, protocol.SimulateTransactionRequest{
 		Transaction: envelope,
 	})
 	if err != nil {
