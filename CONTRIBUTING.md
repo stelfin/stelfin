@@ -145,6 +145,12 @@ hoc) anywhere on the path from a user's message to a settled payment. If
 `internal/money` doesn't do something you need, extend it — don't work around
 it.
 
+Run `make lint-money` to check the payment packages listed in the Makefile.
+It flags floating-point types and variables, `strconv.ParseFloat`, and
+decoding JSON into interface values without a prior `UseNumber()` call on
+the same decoder. The check is local to each function. For a non-monetary
+use, put `//money:float-ok <reason>` at the end of the affected line.
+
 ### Trust boundaries
 
 The decoder (`api/decoder`) turns free-text chat messages into a structured

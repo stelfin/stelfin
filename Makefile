@@ -44,6 +44,10 @@ fmt: ## Report files that gofumpt would change
 	rm -f $$err; \
 	if [ -n "$$out" ]; then echo "needs formatting:"; echo "$$out"; exit 1; fi
 
+.PHONY: lint-money
+lint-money: ## Check the fixed-point boundary in payment code
+	$(GO) run ./cmd/lint-money -test=false ./api/... ./core ./settlement ./ledger/... ./connector/... ./mcp
+
 .PHONY: vet
 vet: ## Static analysis
 	$(GO) vet ./...

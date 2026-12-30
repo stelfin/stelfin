@@ -332,7 +332,7 @@ func swapArguments(m chat.Inbound) map[string]string {
 // a typo, and the one place a typo here costs money is the floor of a swap.
 func basisPoints(text string) (int64, error) {
 	text = strings.TrimSuffix(strings.TrimSpace(text), "%")
-	percent, err := strconv.ParseFloat(text, 64)
+	percent, err := strconv.ParseFloat(text, 64) //money:float-ok slippage percentage
 	if err != nil || percent <= 0 || percent >= 50 {
 		return 0, fmt.Errorf("core: %q is not a tolerance between 0 and 50 percent", text)
 	}

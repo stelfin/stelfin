@@ -133,7 +133,7 @@ type chatMessage struct {
 type chatRequest struct {
 	Model          string            `json:"model"`
 	Messages       []chatMessage     `json:"messages"`
-	Temperature    float64           `json:"temperature"`
+	Temperature    float64           `json:"temperature"` //money:float-ok sampling temperature
 	MaxTokens      int               `json:"max_tokens"`
 	ResponseFormat map[string]string `json:"response_format,omitempty"`
 }
@@ -253,8 +253,8 @@ func (o *OpenAI) once(ctx context.Context, req chatRequest) (content string, sta
 
 	if resp.StatusCode != http.StatusOK {
 		if s := resp.Header.Get("Retry-After"); s != "" {
-			if secs, convErr := strconv.ParseFloat(s, 64); convErr == nil && secs > 0 {
-				retryAfter = time.Duration(secs * float64(time.Second))
+			if secs, convErr := strconv.ParseFloat(s, 64); convErr == nil && secs > 0 { //money:float-ok Retry-After seconds
+				retryAfter = time.Duration(secs * float64(time.Second)) //money:float-ok retry duration
 			}
 		}
 		return "", resp.StatusCode, retryAfter, fmt.Errorf(

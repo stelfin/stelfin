@@ -285,8 +285,8 @@ func intArg(args map[string]any, name string, fallback, low, high int) (int, err
 	// JSON numbers arrive as float64 through a generic map. Accepted here
 	// because a row count is small and exact in a float — unlike an amount,
 	// which is why amounts never travel this way.
-	value, ok := raw.(float64)
-	if !ok || value != float64(int(value)) {
+	value, ok := raw.(float64)               //money:float-ok row count
+	if !ok || value != float64(int(value)) { //money:float-ok whole rows only
 		return 0, invalidf("%s must be a whole number", name)
 	}
 	n := int(value)

@@ -72,6 +72,7 @@ jobs:
       - name: Extract Postgres once, before the parallel suite
         run: go test -count=1 -run '^$' ./ledger/
 
+      - run: make lint-money
       - run: make check
 
       # The helper that runs Xebra's SDK. Its packages are its own, and nothing
