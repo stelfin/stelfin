@@ -72,7 +72,76 @@ jobs:
       - name: Extract Postgres once, before the parallel suite
         run: go test -count=1 -run '^$' ./ledger/
 
-      - run: make check
+      - name: Run Go checks with coverage
+        run: make check GO_TEST_FLAGS='-coverprofile=coverage.out'
+
+      - name: Generate coverage summary and HTML report
+        if: always() && hashFiles('coverage.out') != ''
+        shell: bash
+        run: |
+          set -euo pipefail
+          go tool cover -html=coverage.out -o coverage.html
+          total=$(go tool cover -func=coverage.out | awk '/^total:/ { print $NF }')
+          {
+            echo "## Go test coverage"
+            echo ""
+            echo "Total statement coverage: **${total}**"
+            echo ""
+            echo "| Package | Statements | Coverage |"
+            echo "| --- | ---: | ---: |"
+            awk -v mod="github.com/stelfin/stelfin/" '
+              NR == 1 { next }
+              {
+                path = $1
+                sub(/:.*/, "", path)
+                sub("^" mod, "", path)
+                sub(/\/[^\/]+$/, "", path)
+                stmts[path] += $2
+                if ($3 + 0 > 0) covered[path] += $2
+              }
+              END {
+                priority[1] = "internal/money"
+                priority[2] = "api/intent"
+                priority[3] = "ledger"
+                priority[4] = "settlement"
+                for (i = 1; i <= 4; i++) {
+                  p = priority[i]
+                  seen[p] = 1
+                  if (stmts[p] > 0) {
+                    pct = (covered[p] * 100.0) / stmts[p]
+                    printf "| `%s` (money path) | %d/%d | %.1f%% |\n", p, covered[p] + 0, stmts[p], pct
+                  }
+                }
+                n = 0
+                for (p in stmts) {
+                  if (!seen[p]) rest[++n] = p
+                }
+                for (i = 1; i <= n; i++) {
+                  for (j = i + 1; j <= n; j++) {
+                    if (rest[j] < rest[i]) {
+                      tmp = rest[i]; rest[i] = rest[j]; rest[j] = tmp
+                    }
+                  }
+                }
+                for (i = 1; i <= n; i++) {
+                  p = rest[i]
+                  pct = (stmts[p] > 0) ? (covered[p] * 100.0) / stmts[p] : 0.0
+                  printf "| `%s` | %d/%d | %.1f%% |\n", p, covered[p] + 0, stmts[p], pct
+                }
+              }
+            ' coverage.out
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload coverage artifacts
+        if: always() && hashFiles('coverage.out') != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: go-coverage
+          path: |
+            coverage.out
+            coverage.html
+          retention-days: 14
+          if-no-files-found: ignore
 
       # The helper that runs Xebra's SDK. Its packages are its own, and nothing
       # above needs them.

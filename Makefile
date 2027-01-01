@@ -50,7 +50,7 @@ vet: ## Static analysis
 
 .PHONY: test
 test: ## Unit and integration tests
-	$(GO) test ./...
+	$(GO) test $(GO_TEST_FLAGS) ./...
 
 .PHONY: dev
 dev: ## Run the server locally: embedded Postgres, .env, testnet. No setup
