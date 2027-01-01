@@ -73,7 +73,9 @@ with the code and the new hash from `make build-contracts`; **do not upload to
 testnet yourself and do not edit the upload transaction** — a maintainer does the
 upload, because it spends from the project's deployer account. `make test-deploy`
 (which reads the code back from testnet) will fail on your branch until then, and
-that is expected.
+that is expected. If `make test-deploy` fails on `main` because Stellar reset
+testnet, follow [docs/testnet-reset.md](docs/testnet-reset.md) — contributors
+still do not upload contracts or edit `upload_tx`.
 
 ### Which tools build the committed hashes
 

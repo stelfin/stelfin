@@ -984,7 +984,8 @@ that would is held, not sent.
   up; nothing in the code can.
 - **Testnet is reset from time to time**, which removes every account and
   contract. Recovery is a fresh database, a re-funded operator, and the
-  contract uploads again.
+  contract uploads again; see [docs/testnet-reset.md](testnet-reset.md) for the
+  symptoms and step-by-step recovery runbook.
 
 ### Roadmap — decided against, for now
 

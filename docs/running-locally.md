@@ -20,7 +20,9 @@ three things a laptop lacks supplied for it:
   web-auth seed that `.env` does not provide is generated once and kept under
   `.dev/`. An operator account Horizon has never seen is funded by friendbot.
 
-It refuses to run against the public network. Delete `.dev/` to start over.
+It refuses to run against the public network. Delete `.dev/` to start over
+(for recovery after a periodic Stellar testnet reset, see
+[docs/testnet-reset.md](testnet-reset.md)).
 
 With no chat platform configured the server still comes up and serves the
 signing pages; it says at startup that nothing can reach the bot.
