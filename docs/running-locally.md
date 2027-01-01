@@ -87,13 +87,23 @@ The others are `TestTreasuryPaymentEndToEnd`, `TestGuardedTreasuryEndToEnd`,
 `TestBankPayoutEndToEnd` and `TestCrosschainTreasuryEndToEnd`. The last is skipped
 until `make crosschain-deps` has installed the helper's packages.
 
+Only `TestTreasuryPaymentEndToEnd` reads `E2E_HOLD`. Go stops a test run after 10
+minutes unless told otherwise, so holding that test on its own needs a longer
+`-timeout`:
+
+```bash
+E2E_HOLD=10m go test -tags=e2e ./e2e/ -run '^TestTreasuryPaymentEndToEnd$' -count=1 -v -timeout 20m
+```
+
+`make e2e` passes `-timeout 15m`, which has to cover the hold and the rest of the run.
+
 ### Knobs
 
 Read by the tests, so they work with `make e2e` and with `go test`:
 
 | Variable | Default | What it changes |
 |---|---|---|
-| `E2E_HOLD` | unset: nothing is held (`15m` under `make e2e-browser`) | How long `TestTreasuryPaymentEndToEnd` keeps the server up for the pages to be walked, as a Go duration such as `10m`. |
+| `E2E_HOLD` | unset: nothing is held (`15m` under `make e2e-browser`) | How long `TestTreasuryPaymentEndToEnd` keeps the server up for the pages to be walked, as a Go duration such as `10m`. The other tests ignore it. Keep it well under the run's `-timeout`. |
 | `E2E_HOLD_FILE` | `e2e-hold.txt`, in `e2e/` | Where the links and throwaway seeds are written. A relative path is taken from `e2e/`. When this and `E2E_HOLD` are both set, the server's log goes to the same path with `.server.log` added. `make e2e-browser` sets its own, in a temporary directory. |
 | `E2E_DECODER` | unset: the OpenAI format | `anthropic` has the server speak Anthropic's wire format to the stand-in model. |
 | `E2E_FAKE_KMS` | unset: the server is given the operator's seed | Any value gives it a Cloud KMS key name instead, served by a stand-in, so the operator signs remotely. `TestBankPayoutEndToEnd` always uses the seed. |
