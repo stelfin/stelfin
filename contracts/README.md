@@ -32,4 +32,4 @@ See `docs/architecture.md` for the high-level design decisions behind why non-cu
 
 ## License
 
-Apache-2.0
+MIT, as in the repository's [LICENSE](../LICENSE).

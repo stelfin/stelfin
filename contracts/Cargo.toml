@@ -8,8 +8,8 @@ exclude = ["accounts"]
 [workspace.package]
 version = "0.1.0"
 edition = "2021"
-license = "Apache-2.0"
-repository = "https://github.com/ezedike-evan/stelfin"
+license = "MIT"
+repository = "https://github.com/stelfin/stelfin"
 
 [workspace.dependencies]
 # Pinned exactly. A treasury contract's WASM hash is committed to this repo and
